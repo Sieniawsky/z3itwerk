@@ -1,0 +1,44 @@
+import Ajv2020 from "ajv/dist/2020.js";
+import type { ValidateFunction } from "ajv";
+import schema from "../solve.schema.json" with { type: "json" };
+import type { SolveProblem, SolveResult } from "./generated/types";
+
+const ajv = new Ajv2020({ allErrors: true, strict: true });
+ajv.addSchema(schema);
+
+const validateProblem = mustCompile<SolveProblem>(
+  "https://z3itwerk.local/schema/solve/v1.json#/$defs/SolveProblem",
+);
+const validateResult = mustCompile<SolveResult>(
+  "https://z3itwerk.local/schema/solve/v1.json#/$defs/SolveResult",
+);
+
+export class SchemaError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SchemaError";
+  }
+}
+
+export function parseSolveProblem(value: unknown): SolveProblem {
+  if (!validateProblem(value)) fail(validateProblem);
+  return value;
+}
+
+export function parseSolveResult(value: unknown): SolveResult {
+  if (!validateResult(value)) fail(validateResult);
+  return value;
+}
+
+function mustCompile<T>(ref: string): ValidateFunction<T> {
+  const validate = ajv.getSchema<T>(ref);
+  if (!validate) throw new Error(`Missing schema ${ref}`);
+  return validate;
+}
+
+function fail(validate: ValidateFunction): never {
+  const message = (validate.errors ?? [])
+    .map((error) => `${error.instancePath || "/"} ${error.message ?? "is invalid"}`)
+    .join("; ");
+  throw new SchemaError(message || "Payload does not match the solve schema");
+}

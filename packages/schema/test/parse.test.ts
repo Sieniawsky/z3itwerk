@@ -1,0 +1,49 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { SchemaError, parseSolveProblem, parseSolveResult } from "../src/index";
+
+const fixtureDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "../fixtures");
+
+function fixture(name: string): unknown {
+  return JSON.parse(readFileSync(path.join(fixtureDir, name), "utf8"));
+}
+
+describe("solve schema", () => {
+  it("accepts the hard-coded 30-team problem and a 15-game result", () => {
+    const problem = parseSolveProblem(fixture("thirty-team-problem.json"));
+    expect(problem.schemaVersion).toBe("1");
+    expect(problem.teams).toHaveLength(30);
+    expect(problem.fields).toEqual(["Field 1", "Field 2", "Field 3"]);
+    expect(problem.timeslots).toEqual(["7pm", "8pm", "9pm", "10pm", "11pm"]);
+
+    const result = parseSolveResult(fixture("thirty-team-result.json"));
+    expect(result.schemaVersion).toBe("1");
+    expect(result.games).toHaveLength(15);
+    expect(result.games[0]).toEqual({
+      field: "Field 1",
+      timeslot: "7pm",
+      teams: ["Team 1", "Team 2"],
+    });
+    expect(result.games[14]).toEqual({
+      field: "Field 3",
+      timeslot: "11pm",
+      teams: ["Team 29", "Team 30"],
+    });
+  });
+
+  it("rejects a problem that omits the schema version", () => {
+    const problem = fixture("thirty-team-problem.json") as Record<string, unknown>;
+    delete problem.schemaVersion;
+    expect(() => parseSolveProblem(problem)).toThrow(SchemaError);
+  });
+
+  it("rejects a result whose game does not name two teams", () => {
+    const result = fixture("thirty-team-result.json") as {
+      games: Array<{ teams: string[] }>;
+    };
+    result.games[0]!.teams = ["Team 1"];
+    expect(() => parseSolveResult(result)).toThrow(SchemaError);
+  });
+});

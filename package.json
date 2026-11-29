@@ -1,0 +1,24 @@
+{
+  "name": "z3itwerk",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.23.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "docker compose up -d && sst dev",
+    "db": "docker compose up -d",
+    "generate": "pnpm --filter @z3itwerk/schema generate",
+    "typecheck": "pnpm -r --if-present typecheck && tsc --noEmit -p tsconfig.json",
+    "test": "pnpm -r --if-present test && uv run --directory services/solver pytest"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["esbuild", "aws-sdk"]
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.1",
+    "sst": "^3.17.25",
+    "typescript": "^5.9.3"
+  }
+}

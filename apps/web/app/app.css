@@ -1,0 +1,29 @@
+body {
+  font-family: system-ui, sans-serif;
+  margin: 2rem;
+}
+
+label,
+button {
+  display: block;
+  margin-top: 0.75rem;
+  font: inherit;
+}
+
+input {
+  display: block;
+  margin-top: 0.25rem;
+  font: inherit;
+}
+
+table {
+  border-collapse: collapse;
+  margin-top: 1.5rem;
+}
+
+th,
+td {
+  border: 1px solid #ccc;
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+}
