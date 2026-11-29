@@ -1,0 +1,3 @@
+# TUC is the only source of scheduling history, captured as immutable sync snapshots
+
+Live solves read history (matchups, timeslots, fields, ratings) only from games scraped from TUC, never from schedules this system generated. Generated schedules are entered into TUC by hand and may be altered on the way. Each sync, including on-demand re-syncs after results change, writes a new immutable sync snapshot, and every run records the snapshot it was built from. Re-syncing therefore never rewrites the inputs of an earlier schedule. After a sync, a TUC week is labelled as matching a stored schedule or as diverged, purely for auditing. Backtests are the one exception: they use their own simulated history (ADR-0007).

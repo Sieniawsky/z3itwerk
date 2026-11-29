@@ -1,0 +1,3 @@
+# Solve one week at a time, with a rolling horizon over the 11pm cycle
+
+Ratings change every week, so we schedule one week at a time rather than the whole season up front. A purely greedy weekly solve is fragile, though. The hard 11pm balance rule forces the teams still owed an 11pm game to play each other at 11pm in the last week of each cycle, and those matchups must also fit the rating window. Earlier weeks can make that impossible. Each solve therefore plans the target week together with the remaining weeks of the current 11pm cycle, using current ratings, and keeps only the target week. The same lookahead applies to the 10pm tier. The cost is a larger model and longer solve times.

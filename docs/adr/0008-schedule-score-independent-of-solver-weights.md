@@ -1,0 +1,3 @@
+# Schedule score uses fixed reference weights, independent of solver weights
+
+Each schedule gets a 0–100 score made of sub-scores (late-slot balance, overall slot balance, rating closeness, repeat opponents, field balance), calculated with fixed reference weights. The solver's objective uses whatever weights the scheduler set for that run. If the score reused those weights, adjusting a slider would change how schedules are judged, and runs made with different weights couldn't be compared. Keeping the score separate also lets it rate hand-edited schedules, backtest seasons and the real TUC weeks on the same scale.

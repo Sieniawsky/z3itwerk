@@ -1,0 +1,3 @@
+# Scrape Zuluru with plain HTTP and HTML parsing, not Playwright
+
+TUC offers no export or API, so we must scrape it. The original PRD specified a Playwright-based scraper, but TUC runs on Zuluru, which renders pages on the server and uses an ordinary login form. We scrape with plain HTTP requests, a cookie jar and an HTML parser (e.g. `cheerio`) in a regular TypeScript Lambda. That is faster, cheaper and less brittle than running a headless browser in a container. Playwright comes back only if a specific page turns out to need JavaScript. Scraper tests run against saved HTML fixtures so CI never logs into TUC.
