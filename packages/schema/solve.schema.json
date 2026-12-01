@@ -41,7 +41,7 @@
         }
       }
     },
-    "SolveResult": {
+    "ScheduleResult": {
       "type": "object",
       "additionalProperties": false,
       "required": ["schemaVersion", "games"],
@@ -49,9 +49,30 @@
         "schemaVersion": { "const": "1" },
         "games": {
           "type": "array",
+          "minItems": 1,
           "items": { "$ref": "#/$defs/Game" }
         }
       }
+    },
+    "InfeasibilityReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "rules"],
+      "properties": {
+        "schemaVersion": { "const": "1" },
+        "rules": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "The smallest set of conflicting rules."
+        }
+      }
+    },
+    "SolveResult": {
+      "oneOf": [
+        { "$ref": "#/$defs/ScheduleResult" },
+        { "$ref": "#/$defs/InfeasibilityReport" }
+      ]
     }
   }
 }

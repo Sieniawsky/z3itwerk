@@ -5,7 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from solver.models import SolveResult
-from solver.solve import InvalidProblem, solve
+from solver.solve import solve
 
 FIXTURES = Path(__file__).resolve().parents[3] / "packages" / "schema" / "fixtures"
 
@@ -31,12 +31,17 @@ def test_solve_schedules_every_team_once_and_fills_every_slot():
     assert sorted(slots) == sorted(expected)
 
 
-def test_solve_rejects_a_grid_that_cannot_include_every_team():
+def test_solve_reports_the_rule_that_keeps_the_grid_from_being_filled():
     payload = problem()
     payload["teams"] = payload["teams"][:-1]
 
-    with pytest.raises(InvalidProblem):
-        solve(payload)
+    result = solve(payload)
+
+    SolveResult.model_validate(result)
+    assert result == {
+        "schemaVersion": "1",
+        "rules": ["Every team plays once and every slot is filled"],
+    }
 
 
 def test_solve_rejects_a_payload_that_breaks_the_schema():

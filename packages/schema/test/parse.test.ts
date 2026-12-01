@@ -19,6 +19,7 @@ describe("solve schema", () => {
     expect(problem.timeslots).toEqual(["7pm", "8pm", "9pm", "10pm", "11pm"]);
 
     const result = parseSolveResult(fixture("thirty-team-result.json"));
+    if (!("games" in result)) throw new Error("expected a schedule");
     expect(result.schemaVersion).toBe("1");
     expect(result.games).toHaveLength(15);
     expect(result.games[0]).toEqual({
@@ -37,6 +38,24 @@ describe("solve schema", () => {
     const problem = fixture("thirty-team-problem.json") as Record<string, unknown>;
     delete problem.schemaVersion;
     expect(() => parseSolveProblem(problem)).toThrow(SchemaError);
+  });
+
+  it("accepts an infeasibility report that names the conflicting rules", () => {
+    expect(
+      parseSolveResult({
+        schemaVersion: "1",
+        rules: ["Every team plays once and every slot is filled"],
+      }),
+    ).toEqual({
+      schemaVersion: "1",
+      rules: ["Every team plays once and every slot is filled"],
+    });
+  });
+
+  it("rejects a result that lists games and conflicting rules together", () => {
+    const result = fixture("thirty-team-result.json") as Record<string, unknown>;
+    result.rules = ["Every team plays once and every slot is filled"];
+    expect(() => parseSolveResult(result)).toThrow(SchemaError);
   });
 
   it("rejects a result whose game does not name two teams", () => {

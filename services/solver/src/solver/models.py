@@ -41,9 +41,28 @@ class Game(BaseModel):
     teams: Annotated[list[Team], Field(max_length=2, min_length=2)]
 
 
-class SolveResult(BaseModel):
+class ScheduleResult(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
     schemaVersion: Literal['1']
-    games: list[Game]
+    games: Annotated[list[Game], Field(min_length=1)]
+
+
+class Rule(RootModel[str]):
+    root: Annotated[str, Field(min_length=1)]
+
+
+class InfeasibilityReport(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    schemaVersion: Literal['1']
+    rules: Annotated[
+        list[Rule],
+        Field(description='The smallest set of conflicting rules.', min_length=1),
+    ]
+
+
+class SolveResult(RootModel[ScheduleResult | InfeasibilityReport]):
+    root: ScheduleResult | InfeasibilityReport

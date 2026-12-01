@@ -3,7 +3,13 @@ import resultFixture from "../fixtures/thirty-team-result.json" with { type: "js
 import { parseSolveProblem, parseSolveResult } from "./validate";
 
 export { SchemaError, parseSolveProblem, parseSolveResult } from "./validate";
-export type { Game, SolveProblem, SolveResult } from "./generated/types";
+export type {
+  Game,
+  InfeasibilityReport,
+  ScheduleResult,
+  SolveProblem,
+  SolveResult,
+} from "./generated/types";
 
 export const thirtyTeamProblem = parseSolveProblem(problemFixture);
 export const thirtyTeamResult = parseSolveResult(resultFixture);

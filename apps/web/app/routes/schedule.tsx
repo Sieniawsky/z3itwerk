@@ -20,7 +20,8 @@ export async function action(args: { request: Request }, deps?: AppDeps) {
 }
 
 export default function SchedulePage() {
-  const schedule = useActionData<SolveResult>();
+  const result = useActionData<SolveResult>();
+  const schedule = result && "games" in result ? result : undefined;
   const fields = unique(schedule?.games.map((game) => game.field) ?? []);
   const timeslots = unique(schedule?.games.map((game) => game.timeslot) ?? []);
   return (
@@ -29,6 +30,9 @@ export default function SchedulePage() {
       <Form method="post">
         <button type="submit">Generate schedule</button>
       </Form>
+      {result && "rules" in result ? (
+        <p role="alert">No valid schedule. Conflicting rules: {result.rules.join("; ")}</p>
+      ) : null}
       {schedule ? (
         <table>
           <caption>Field by timeslot</caption>

@@ -1,8 +1,6 @@
-from solver.models import Game, SolveProblem, SolveResult
+from solver.models import Game, InfeasibilityReport, ScheduleResult, SolveProblem
 
-
-class InvalidProblem(Exception):
-    """The problem cannot fill every slot with every team playing once."""
+GRID_RULE = "Every team plays once and every slot is filled"
 
 
 def solve(payload: object) -> dict:
@@ -13,9 +11,7 @@ def solve(payload: object) -> dict:
     timeslots: list[str] = data["timeslots"]
     slots = [(field, timeslot) for timeslot in timeslots for field in fields]
     if len(teams) != 2 * len(slots):
-        raise InvalidProblem(
-            f"Team count must be twice the number of slots ({len(teams)} teams, {len(slots)} slots)."
-        )
+        return InfeasibilityReport(schemaVersion="1", rules=[GRID_RULE]).model_dump()
 
     games = [
         Game(
@@ -25,4 +21,4 @@ def solve(payload: object) -> dict:
         )
         for index, (field, timeslot) in enumerate(slots)
     ]
-    return SolveResult(schemaVersion="1", games=games).model_dump()
+    return ScheduleResult(schemaVersion="1", games=games).model_dump()
