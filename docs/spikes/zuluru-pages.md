@@ -2,12 +2,12 @@
 
 Issue #3. Checked on 2026-12-24 against Zuluru 3.5.0 at `https://www.tuc.org/zuluru`, with plain `curl` and a cookie jar. No page needed JavaScript.
 
-- Active league: 2026 Fall Indoor Monday West, `league=932` (5 weeks played, 75 games).
-- Completed league: 2026 Winter Indoor Monday West, `league=885` (status "Closed", 11 weeks, 165 games).
+- **Active league**: 2026 Fall Indoor Monday West, `league=932` (5 weeks played, 75 games).
+- **Past league**: 2026 Winter Indoor Monday West, `league=885` (status "Closed", 11 weeks, 165 games).
 
 ## Headline: league data is public, so no login is needed
 
-Every page a **Sync** needs (teams, **Ratings**, the schedule, scores and per-game **Rating points**) is served to anonymous visitors. Logging in adds only coordinator/admin links and personal data, which we don't want. **Recommendation:** the scraper fetches anonymously, and the "login required" path is dropped or kept dormant. This changes the PRD and ADR-0003, which assume a credentialed scrape, so it needs a decision before #5.
+Every page a **Sync** needs (**Teams**, **Ratings**, every **Game**, scores and per-game **Rating points**) is served to anonymous visitors. Logging in adds only coordinator/admin links and personal data, which we don't want. **Recommendation:** the scraper fetches anonymously, and the "login required" path is dropped or kept dormant. This changes the PRD and ADR-0003, which assume a credentialed scrape, so it needs a decision before #5.
 
 ## Login (if we keep it)
 
@@ -25,26 +25,26 @@ A league URL is `https://www.tuc.org/zuluru/leagues/view?league=<id>`. The other
 | **Teams** + current **Ratings** | `/zuluru/leagues/view?league=<id>` or `/zuluru/leagues/standings?league=<id>` | Rows with `a[href*="teams/view?team="]`. Rating is the next `<td>`. Standings also give W/L/T, GF/GA. |
 | Every **Game**: week, **Timeslot**, **Field**, teams, score | `/zuluru/leagues/schedule?league=<id>` | See below |
 | Per-game **Rating points** | `/zuluru/games/view?game=<id>` | `dt` "Rating Points" → `dd` |
-| Past leagues | `/zuluru/leagues/index?year=<yyyy>` | Grouped by season, e.g. "2026 Winter Indoor" |
+| **Past leagues** | `/zuluru/leagues/index?year=<yyyy>` | Grouped by season, e.g. "2026 Winter Indoor" |
 
 An unknown league id redirects to `/zuluru/leagues/index` (status 200). Detect this from the final URL.
 
 ### Schedule page
 
-One `<table>`. Each week starts with a header row `<th colspan="3"><a name="YYYY-MM-DD">`. Each game row has these cells:
+One `<table>`. Each week starts with a header row whose first `<th>` holds `<a name="YYYY-MM-DD">`: select `th > a[name]`. Each game row has these cells:
 
 1. empty
 2. `<a href="/zuluru/games/view?game=<gameId>">7:00PM-7:55PM</a>`: the **Timeslot**, and the game id
 3. `<a … id="fields_field_<fieldId>">LAM C</a>`: the **Field**. Use the field id or its text, not the facility link, which is shared across fields.
 4. Home team: `a#teams_team_<teamId>`. **Display names are truncated** ("Monkeys &amp; D..."). The full name is in the `title` attribute when truncated, otherwise in the text. Key teams by id.
 5. Away team: same as home.
-6. `<td class="actions">`: either `29 - 16` (home − away), `6 - 0 (default)`, or `not entered`.
+6. `<td class="actions">`: either `29 - 16` (home − away), `0 - 6` followed by a newline and `(default)`, or `not entered`. A trailing `<span class="actions">` follows, so trim the text and allow for whitespace.
 
-Weeks map to **League** weeks by date order. Each week has 15 games: 5 timeslots × 3 fields.
+Date headers map to **Weeks** in date order. Each week has 15 games: 5 timeslots × 3 fields.
 
 ### Game page and Rating points
 
-**Per-game Rating points are exposed**, so **rating history can be reconstructed** (user story 23) rather than taken from sync-time snapshots. The league uses the "Ratings Ladder" schedule type with the "Wager System" calculator: the points move from loser to winner.
+**Per-game Rating points are exposed**, so **Rating snapshots** can be reconstructed from them (#1, user story 23) rather than captured only at **Sync** time. The league uses the "Ratings Ladder" schedule type with the "Wager System" calculator: the points move from loser to winner.
 
 | Case | Fixture | "Game Status" | Rating Points `dd` |
 |---|---|---|---|
@@ -53,11 +53,11 @@ Weeks map to **League** weeks by date order. Each week has 15 games: 5 timeslots
 | Default | `completed/game-default.html` | Away Default | row absent → no points |
 | Not entered | `completed/game-not-entered.html` | Normal | Scoring says "The score of this game has not yet been finalized." → no result, no points |
 
-Rating points live only on game pages, so a full sync costs about 1 request per game (75–165 per league). Game ids are stable, so a re-sync only needs game pages that are new or whose schedule-page score changed. Nothing exposes a team's starting rating directly. It can be computed as current rating − Σ rating points.
+Rating points live only on game pages, so a full **Sync** costs about 1 request per game (75–165 per league). Game ids are stable, so a re-**Sync** only needs game pages that are new or whose schedule-page score changed. Nothing exposes a team's season-start **Rating snapshot** directly. It can be computed as current rating − Σ **Rating points**.
 
 ## Edge cases seen
 
-- A closed league can still contain games with "not entered" scores and defaults (week 11 of 885). These count as history without a result.
+- A **Past league** can still contain games with "not entered" scores and defaults (week 11 of 885). These count as history without a result.
 - Team names contain emoji, `&amp;`, `&#039;`, superscripts and trailing ` /` or ` +`. The trailing marks come from shirt-colour images next to the name, not from the name itself.
 - Neither league had games entered but not yet played. Such a game would presumably look like "not entered" on a future date, but this is unverified.
 
