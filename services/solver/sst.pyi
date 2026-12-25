@@ -20,6 +20,9 @@ class Resource:
     class Engine:
         name: str
         type: str
+    class SyncWorker:
+        name: str
+        type: str
     class Vpc:
         type: str
     class Web:
