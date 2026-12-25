@@ -34,10 +34,23 @@ _Avoid_: round, matchday
 **Target week**:
 The **Week** a **Run** is scheduling.
 
+**Finalized week**:
+A played **Week** in which every **Game** has a score or a default in **TUC**.
+
+**Regular season**:
+The **Weeks** of a **League** before its **Playoff weeks**, in which the scheduler chooses the **Matchups**.
+
+**Playoff week**:
+One of the last three **Weeks** of a **League**. Its **Matchups** come from **TUC's** playoff brackets and cannot be changed, but its **Slots** can.
+_Avoid_: postseason, finals week
+
+**Placement game**:
+A **Game** in the final **Playoff week** that decides a final position, such as the 1st place game or the 9th place game.
+
 ### The grid
 
 **Field**:
-One of the playing surfaces at a **League's** venue. Fields are treated as equivalent.
+One of the playing surfaces at a **League's** venue, named as in **TUC** (e.g. LAM B). Fields are treated as equivalent, except where a **Playoff pin** names one.
 _Avoid_: court, pitch
 
 **Timeslot**:
@@ -117,7 +130,7 @@ A preference that the solver trades off against others, weighted by the **Run's*
 _Avoid_: soft constraint, objective
 
 **11pm balance**:
-The **Hard rule** that no **Team's** count of 11pm **Games** in a season exceeds another's by more than one.
+The rule that no **Team's** count of 11pm **Games** in a season exceeds another's by more than one. It is a **Hard rule** in the **Regular season** and the highest-priority **Soft goal** in **Playoff weeks**.
 
 **Manual constraint**:
 A scheduler-entered rule for a specific **Week**, or for the rest of the season, which is hard unless marked soft.
@@ -136,6 +149,21 @@ A **Manual constraint** preventing a specific **Matchup** in the **Target week**
 **Rolling horizon**:
 Planning the **Target week** together with the rest of the current **11pm cycle**, then keeping only the target week.
 _Avoid_: lookahead
+
+**Playoff run**:
+A **Run** for a **Playoff week** that keeps **TUC's** **Matchups** and only reassigns their **Slots**.
+
+**Swap**:
+An exchange of two **Games'** **Slots**. It is how a **Playoff run's** **Schedule** is shown for entry into **TUC**.
+
+**Playoff pin**:
+A **League** rule that fixes a **Placement game** to a specific **Slot**, such as the 1st place game on field B at 8pm.
+
+**Run batch**:
+The **Runs** launched together, with varied settings, for one **Target week** once the previous **Week** is a **Finalized week**.
+
+**Selected schedule**:
+The **Schedule** the scheduler chose to enter into **TUC** for a **Week**.
 
 **Infeasibility report**:
 The smallest set of conflicting rules explaining why a **Run** found no valid **Schedule**.

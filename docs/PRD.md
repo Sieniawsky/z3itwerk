@@ -14,6 +14,8 @@ Vocabulary follows `GLOSSARY.md`. Architectural decisions are recorded in `docs/
 - Minimize repeat matchups, with recent rematches penalized most.
 - Keep the system simple and auditable: every input and output is retained.
 - Validate the solver by backtesting it against completed leagues.
+- Re-time playoff weeks, whose matchups are fixed, for fairness.
+- Do the routine weekly work unattended: notice when a week's scores are final, generate and score options, and email the scheduler when they are ready.
 
 ## Non-goals
 
@@ -22,6 +24,7 @@ Vocabulary follows `GLOSSARY.md`. Architectural decisions are recorded in `docs/
 - Multi-user access, roles, or invitations.
 - Handling byes or partially filled grids.
 - Porting Zuluru's rating calculator.
+- Creating or populating playoff brackets. The scheduler does this by hand in Zuluru.
 
 ## Users
 
@@ -36,6 +39,10 @@ Each league stores:
 - Defaults: 30 teams, 3 fields, timeslots 7, 8, 9, 10, and 11pm, season length set per league (TUC seasons vary, e.g. 10 or 13 weeks)
 - Blowout margin threshold (default 7 points)
 - Default rating window and default constraint weights
+- Playoff pins: a list of placement → field and timeslot for the final playoff week (default: 1st place game on field B at 8pm, 9th place game on field B at 9pm)
+- Score threshold for a "good" schedule (optional, suggested from the latest backtest)
+
+Every league's last three weeks are **playoff weeks** and count toward its season length. The weeks before them are the **regular season**. Field names come from TUC (e.g. LAM B).
 
 The solver requires team count = 2 × fields × timeslots, so every slot is filled every week. Any other configuration is rejected with a clear error.
 
@@ -48,7 +55,13 @@ Leagues are either **active** (schedulable) or **past** (read-only: schedules, f
 3. **Review imported data**, including what changed since the previous sync (e.g. "3 scores changed, 2 ratings changed").
 4. **Generate** a schedule for the target week. By default the target week is the first week after the last one with games in TUC, and it can be overridden. Generation runs in the background.
 5. **Review** the schedule, its score, and diagnostics. Optionally edit it by hand, which creates a new linked schedule that is re-scored and re-checked.
-6. **Enter** the chosen schedule into TUC manually, then re-sync. The app labels the TUC week as matching a stored schedule, or as **diverged**.
+6. **Select** the schedule to use, which records it as the week's **selected schedule**, then **enter** it into TUC manually and re-sync. The app labels the TUC week as matching the selected schedule (or another stored one), or as **diverged**.
+
+Steps 2–5 also run automatically (see **Automatic pipeline**). The scheduler then only reviews, selects and enters.
+
+### Playoff weeks
+
+In a playoff week the matchups come from the brackets that the scheduler creates and populates in Zuluru, and cannot change. Only slots (timeslot and field) can. Once a sync shows every game of a playoff week with both teams assigned, a **playoff run** keeps those matchups and reassigns their slots. Until then the week reports "bracket not populated". The result is a normal schedule, scored and diagnosed, plus the list of **swaps** that turns the current TUC week into it, for entry into Zuluru game by game. If no swap improves the schedule score, it says "no swaps needed".
 
 ## Data imported from TUC
 
@@ -66,14 +79,16 @@ All teams start a season with a TUC rating (around 1500). Starting ratings are u
 
 The solver schedules **one week at a time**, using the full league history from TUC (never from stored schedules) and the current ratings.
 
-To avoid painting later weeks into a corner, each solve uses a **rolling horizon**: it plans the target week together with the remaining weeks of the current 11pm cycle, using current ratings, but only the target week is kept. At a minimum, the teams still owed an 11pm game, and likewise a 10pm game, must remain pairable within the rating window.
+To avoid painting later weeks into a corner, each solve uses a **rolling horizon**: it plans the target week together with the remaining weeks of the current 11pm cycle, using current ratings, but only the target week is kept. At a minimum, the teams still owed an 11pm game, and likewise a 10pm game, must remain pairable within the rating window. The horizon stops at the end of the regular season, because playoff matchups are not known in advance.
 
 ### Hard rules
 
 - Every team plays exactly once per week.
 - Every field/timeslot hosts exactly one game.
-- **11pm balance:** within a season, no team's 11pm count may exceed any other team's by more than one. (For example, in an 11-week season every team gets two 11pm games and six teams get a third.) The solver picks which teams receive the extra game using the soft goals below.
-- **Rating window:** opponents' ratings differ by no more than the configured maximum (Elo points, set per run, default remembered per league).
+- **11pm balance** (regular season): within a season, no team's 11pm count may exceed any other team's by more than one. (For example, in an 11-week season every team gets two 11pm games and six teams get a third.) The solver picks which teams receive the extra game using the soft goals below.
+- **Rating window** (regular season): opponents' ratings differ by no more than the configured maximum (Elo points, set per run, default remembered per league).
+- **Fixed matchups** (playoff weeks): the week's matchups are exactly those in TUC.
+- **Playoff pins** (final playoff week): each pinned placement game is in its configured slot.
 - All hard manual constraints.
 
 ### Soft goals (highest priority first)
@@ -85,6 +100,8 @@ To avoid painting later weeks into a corner, each solve uses a **rolling horizon
 5. Avoid late (10/11pm) or early (7pm) slots in consecutive weeks for the same team.
 6. Balance field usage (fields are treated as equivalent, low weight).
 7. Soft manual constraints.
+
+In playoff weeks, **11pm balance** becomes the highest-priority soft goal (ADR-0010). The solver prefers that no team gets another 11pm game before every team has had the same number (the 11pm cycle order) and that the season ends with counts at most one apart. Fixed matchups may make this impossible, and the diagnostics name any team left out of balance. Rating closeness and repeat opponents are fixed by the matchups and have no effect. The remaining soft goals apply as above. Placement games get no slot preference beyond their pins.
 
 ### Manual constraints
 
@@ -117,6 +134,26 @@ For each schedule:
 - Diagnostics: rating-gap statistics, timeslot distribution, repeat-matchup count, expected blowouts
 - **Explanation report:** template-generated statements of the major trade-offs (e.g. "Teams A and B are 140 apart, the largest gap this week, because A was owed an 11pm slot"). No AI-generated text.
 - Infeasibility report, when the run fails
+- For a playoff run: the swaps from the current TUC week, and the change in schedule score
+
+## Automatic pipeline
+
+Each active league is checked on its own schedule, keyed to its game night (e.g. Mondays for Monday West):
+
+1. **Wait for scores.** From the morning after game night, a scheduled sync runs every 3 hours until the week just played is a **finalized week**: every game has a score or a default, and none shows "not entered". Checking then stops until the next game night.
+2. **Check for issues.** The pipeline stops and emails the scheduler, instead of generating, if games are still not entered 48 hours after game night (a reminder), a score in an earlier week changed (from the sync diff), or the TUC data doesn't match what is expected (e.g. a missing team or a wrong number of games).
+3. **Generate.**
+   - **Regular season:** unless the target week already exists in TUC, launch a **run batch**: one run with the league's saved defaults plus variations (a tighter and a wider rating window, different seeds). Score every schedule.
+   - **Playoff weeks:** keep syncing every 3 hours until the next playoff week's bracket is populated, then make one playoff run.
+4. **Notify.** When the batch or playoff run finishes, email the scheduler with a link to the Review page:
+   - run batch: the best schedule score, the spread across the batch, and a flag if the best is below the league's threshold. If every run was infeasible, the infeasibility reports instead.
+   - playoff run: the swaps and the score change, or "no swaps needed".
+
+Every failure (sync error, an unexpected Zuluru page, solver crash or timeout) sends one email naming the league and step, and stops that week's pipeline until the scheduler re-runs it from the dashboard. Repeated failures don't send repeated emails.
+
+Marking a **selected schedule** closes the week's pipeline: no further runs or emails for it. The selection can be changed until the next week is finalized.
+
+The score threshold is suggested per league from its latest backtest (the 25th percentile of weekly schedule scores across seeds). Backtests of a past league at the same night and venue supply the suggestion for an active league. The scheduler accepts or edits it. It never changes on its own.
 
 ## Backtesting
 
@@ -128,16 +165,18 @@ A backtest replays a completed league to validate the solver:
 4. Ratings are updated with simple Elo: 400-point scale, ties count as half a win, and a K-factor fitted to the league's real week-to-week rating changes (default 32 if it can't be fitted, editable per backtest).
 5. Repeat with several fixed seeds (default 5). Report means and spread.
 
-The backtest report compares the backtest season against the real TUC season using the same schedule score, blowout rate, and fairness views. Backtests are stored separately from live schedules and never feed live scheduling.
+Backtests cover the regular season only. Playoff weeks are skipped, because their matchups come from brackets built by hand.
+
+The backtest report compares the backtest season against the real TUC regular season using the same schedule score, blowout rate, and fairness views. Backtests are stored separately from live schedules and never feed live scheduling.
 
 ## UI
 
 All pages are scoped to a selected league. A league switcher lists active and past leagues.
 
-- **Dashboard:** leagues, last sync and its diff, sync progress, target week, Generate.
+- **Dashboard:** leagues, last sync and its diff, sync progress, target week, Generate, and each league's pipeline status (waiting for scores, issue, waiting for bracket, generating, ready, selected) with a re-run button.
 - **Fairness:** per-team counts by timeslot and field, rating history, repeat-matchup indicators, blowouts.
 - **Generate:** rating window, constraint weights (sliders seeded from saved defaults, reset button), manual constraints, solver timeout (default 60s, max 10 min).
-- **Review:** schedule grid, score with sub-scores, diagnostics, explanation, hand editing, comparison with other runs for the same week, and whether the TUC week matches or has diverged.
+- **Review:** schedule grid, score with sub-scores, diagnostics, explanation, hand editing, comparison with other runs for the same week, a button to mark the selected schedule, and whether the TUC week matches or has diverged. For a playoff week: the TUC week, the playoff run's schedule, and the list of swaps between them.
 - **Backtests:** start a backtest on a completed league, track progress, view the report.
 
 ## Architecture
@@ -152,6 +191,7 @@ All pages are scoped to a selected league. A league switcher lists active and pa
 - **Secrets:** TUC credentials and the admin password hash are kept in Secrets Manager. TUC login is plain username/password. If login fails, the scraper reports "login required" rather than retrying.
 - **Auth:** a single admin password with a signed session cookie.
 - **Long-running work:** syncs, generation, and backtests run asynchronously with a status record that the UI polls.
+- **Automatic pipeline:** an EventBridge schedule triggers each league's checks. Notifications are emailed to the scheduler through Amazon SES.
 
 ### Repository layout
 
@@ -177,11 +217,15 @@ A `pnpm` workspace:
 - SyncSnapshot (immutable, with the diff from the previous snapshot)
 - RatingSnapshot (from sync, reconstructed, or simulated)
 - ManualConstraint
-- Run (problem, settings, schema version, source snapshot, status)
-- Schedule (output of a Run or a hand edit, with lineage, score, and diagnostics)
+- Run (problem, settings, schema version, source snapshot, status, regular or playoff, run batch it belongs to)
+- RunBatch (target week, the runs launched together, best score)
+- Schedule (output of a Run or a hand edit, with lineage, score, diagnostics, and swaps for a playoff run)
+- SelectedSchedule (one per league and week)
+- PipelineState (per league and week: status, last check, issues, notifications sent)
 - Backtest (source league, seeds, Elo parameters, simulated weeks, report)
 
 ## Open items to verify early
 
 - Which Zuluru pages expose per-game rating points and the full schedule history (first scraper spike).
 - Whether the rolling-horizon model solves within the default 60s for 30 teams.
+- How Zuluru shows playoff games before a bracket is populated, and where each game's placement label (e.g. "1st", "9th") can be read. This needs a fixture captured during a live playoff.
