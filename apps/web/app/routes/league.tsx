@@ -4,7 +4,7 @@ import { prepareDatabase } from "../db.server";
 import type { AppDeps } from "../deps.server";
 import { productionDeps } from "../deps.server";
 import { findLeague } from "../leagues.server";
-import { beginSync, finishSync, latestSync, snapshots } from "../sync.server";
+import { beginSync, finishSync, latestSync, snapshots, type SnapshotDiff } from "../sync.server";
 import { readAuthenticated } from "../session.server";
 
 type Args = { request: Request; params: { leagueId?: string } };
@@ -47,6 +47,18 @@ const statusText = {
   login_required: "Login required: TUC rejected the stored credentials. Update them, then sync again.",
 } as const;
 
+function describeDiff(diff: SnapshotDiff): string {
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const parts = [
+    diff.gamesScored && count(diff.gamesScored, "game scored", "games scored"),
+    diff.scoresCorrected && count(diff.scoresCorrected, "score corrected", "scores corrected"),
+    diff.ratingsChanged && count(diff.ratingsChanged, "rating changed", "ratings changed"),
+    diff.gamesAdded && count(diff.gamesAdded, "game added", "games added"),
+    diff.gamesRemoved && count(diff.gamesRemoved, "game removed", "games removed"),
+  ].filter(Boolean);
+  return parts.length ? parts.join(", ") : "No changes";
+}
+
 export default function LeaguePage() {
   const { league, latestSync, snapshots } = useLoaderData<typeof loader>();
   const result = useActionData<typeof action>();
@@ -87,6 +99,10 @@ export default function LeaguePage() {
         <dd>{league.ratingWindow}</dd>
       </dl>
 
+      <p>
+        <Link to={`/leagues/${league.id}/fairness`}>Fairness</Link>
+      </p>
+
       <h2>Sync</h2>
       <Form method="post">
         <button type="submit" disabled={running}>
@@ -113,6 +129,7 @@ export default function LeaguePage() {
               <th>Teams</th>
               <th>Games</th>
               <th>Played</th>
+              <th>Changes since previous</th>
             </tr>
           </thead>
           <tbody>
@@ -122,6 +139,7 @@ export default function LeaguePage() {
                 <td>{snapshot.teamCount}</td>
                 <td>{snapshot.gameCount}</td>
                 <td>{snapshot.playedCount}</td>
+                <td>{snapshot.diff ? describeDiff(snapshot.diff) : "First snapshot"}</td>
               </tr>
             ))}
           </tbody>

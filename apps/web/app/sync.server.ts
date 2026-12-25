@@ -19,6 +19,16 @@ export type SnapshotSummary = {
   teamCount: number;
   gameCount: number;
   playedCount: number;
+  /** Changes since the previous snapshot; null for a league's first. */
+  diff: SnapshotDiff | null;
+};
+
+export type SnapshotDiff = {
+  gamesScored: number;
+  scoresCorrected: number;
+  ratingsChanged: number;
+  gamesAdded: number;
+  gamesRemoved: number;
 };
 
 /** Longer than the sync worker's Lambda timeout: a sync still running after this has died. */
@@ -76,13 +86,13 @@ export async function runSync(
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const snapshot = await client.query<{ id: string }>(
+    const snapshot = await client.query<{ id: string; previousId: string | null }>(
       `INSERT INTO sync_snapshots (sync_id, league_id, previous_snapshot_id, league_name)
        VALUES ($1, $2, (SELECT max(id) FROM sync_snapshots WHERE league_id = $2), $3)
-       RETURNING id::text`,
+       RETURNING id::text, previous_snapshot_id::text AS "previousId"`,
       [syncId, sync.leagueId, league.name],
     );
-    const snapshotId = snapshot.rows[0]!.id;
+    const { id: snapshotId, previousId } = snapshot.rows[0]!;
     await client.query(
       `INSERT INTO snapshot_teams (snapshot_id, tuc_team_id, name, rating)
        SELECT $1, * FROM unnest($2::bigint[], $3::text[], $4::integer[])`,
@@ -114,6 +124,25 @@ export async function runSync(
         games.map((game) => game.result?.homeRatingPoints ?? null),
       ],
     );
+    if (previousId) {
+      await client.query(
+        `INSERT INTO snapshot_diffs (snapshot_id, games_scored, scores_corrected, ratings_changed, games_added,
+           games_removed)
+         SELECT $1,
+           (SELECT count(*) FROM snapshot_games c JOIN snapshot_games p USING (tuc_game_id)
+            WHERE c.snapshot_id = $1 AND p.snapshot_id = $2 AND p.home_score IS NULL AND c.home_score IS NOT NULL),
+           (SELECT count(*) FROM snapshot_games c JOIN snapshot_games p USING (tuc_game_id)
+            WHERE c.snapshot_id = $1 AND p.snapshot_id = $2 AND p.home_score IS NOT NULL
+              AND (c.home_score, c.away_score, c.is_default) IS DISTINCT FROM (p.home_score, p.away_score, p.is_default)),
+           (SELECT count(*) FROM snapshot_teams c JOIN snapshot_teams p USING (tuc_team_id)
+            WHERE c.snapshot_id = $1 AND p.snapshot_id = $2 AND c.rating <> p.rating),
+           (SELECT count(*) FROM snapshot_games c WHERE c.snapshot_id = $1 AND NOT EXISTS
+              (SELECT 1 FROM snapshot_games p WHERE p.snapshot_id = $2 AND p.tuc_game_id = c.tuc_game_id)),
+           (SELECT count(*) FROM snapshot_games p WHERE p.snapshot_id = $2 AND NOT EXISTS
+              (SELECT 1 FROM snapshot_games c WHERE c.snapshot_id = $1 AND c.tuc_game_id = p.tuc_game_id))`,
+        [snapshotId, previousId],
+      );
+    }
     const finished = await client.query(
       "UPDATE syncs SET status = 'succeeded', finished_at = now() WHERE id = $1 AND status = 'running'",
       [syncId],
@@ -152,8 +181,11 @@ export async function snapshots(databaseUrl: string, leagueId: string): Promise<
        (SELECT count(*)::int FROM snapshot_teams t WHERE t.snapshot_id = s.id) AS "teamCount",
        (SELECT count(*)::int FROM snapshot_games g WHERE g.snapshot_id = s.id) AS "gameCount",
        (SELECT count(*)::int FROM snapshot_games g WHERE g.snapshot_id = s.id AND g.home_score IS NOT NULL)
-         AS "playedCount"
-     FROM sync_snapshots s WHERE s.league_id = $1 ORDER BY s.id DESC`,
+         AS "playedCount",
+       CASE WHEN d.snapshot_id IS NULL THEN NULL ELSE json_build_object(
+         'gamesScored', d.games_scored, 'scoresCorrected', d.scores_corrected, 'ratingsChanged', d.ratings_changed,
+         'gamesAdded', d.games_added, 'gamesRemoved', d.games_removed) END AS diff
+     FROM sync_snapshots s LEFT JOIN snapshot_diffs d ON d.snapshot_id = s.id WHERE s.league_id = $1 ORDER BY s.id DESC`,
     [leagueId],
   );
   return rows;
