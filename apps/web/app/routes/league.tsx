@@ -50,7 +50,8 @@ const statusText = {
 function describeDiff(diff: SnapshotDiff): string {
   const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   const parts = [
-    diff.scoresChanged && count(diff.scoresChanged, "score changed", "scores changed"),
+    diff.gamesScored && count(diff.gamesScored, "game scored", "games scored"),
+    diff.scoresCorrected && count(diff.scoresCorrected, "score corrected", "scores corrected"),
     diff.ratingsChanged && count(diff.ratingsChanged, "rating changed", "ratings changed"),
     diff.gamesAdded && count(diff.gamesAdded, "game added", "games added"),
     diff.gamesRemoved && count(diff.gamesRemoved, "game removed", "games removed"),

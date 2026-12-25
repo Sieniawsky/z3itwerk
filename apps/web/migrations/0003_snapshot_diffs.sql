@@ -2,7 +2,9 @@
 -- The first snapshot of a league has no predecessor and no row.
 CREATE TABLE snapshot_diffs (
   snapshot_id bigint PRIMARY KEY REFERENCES sync_snapshots,
-  scores_changed integer NOT NULL,
+  -- Games scored since the predecessor, and earlier scores that changed or were withdrawn.
+  games_scored integer NOT NULL,
+  scores_corrected integer NOT NULL,
   ratings_changed integer NOT NULL,
   games_added integer NOT NULL,
   games_removed integer NOT NULL

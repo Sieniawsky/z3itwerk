@@ -293,10 +293,12 @@ describe("re-sync diffs", () => {
     const leagueId = await newLeague();
     await syncWith(leagueId, tucLeague());
     const next = tucLeague();
-    // Week 2 gets three scores, two teams' ratings move, one week-2 game is dropped and a week-3 game added.
+    // Three week-2 games get scores, a week-1 score is corrected, two teams' ratings move,
+    // one week-2 game is dropped and a week-3 game added.
     for (const game of next.games.filter((game) => game.week === 2).slice(0, 3)) {
       game.result = { homeScore: 13, awayScore: 6, isDefault: false, homeRatingPoints: 4 };
     }
+    next.games[5]!.result = { homeScore: 15, awayScore: 13, isDefault: false, homeRatingPoints: 7 };
     next.teams[0]!.rating += 4;
     next.teams[1]!.rating -= 4;
     next.games = next.games.filter((game) => game.tucId !== 55214);
@@ -304,13 +306,21 @@ describe("re-sync diffs", () => {
     await syncWith(leagueId, next);
 
     const shown = await dashboardOf(leagueId);
-    expect(shown.snapshots[0]!.diff).toEqual({ scoresChanged: 3, ratingsChanged: 2, gamesAdded: 1, gamesRemoved: 1 });
+    expect(shown.snapshots[0]!.diff).toEqual({
+      gamesScored: 3,
+      scoresCorrected: 1,
+      ratingsChanged: 2,
+      gamesAdded: 1,
+      gamesRemoved: 1,
+    });
     expect(shown.snapshots[1]!.diff).toBeNull();
 
     const Stub = createRoutesStub([{ path: "/leagues/:leagueId", Component: LeaguePage, loader: () => shown }]);
     render(<Stub initialEntries={[`/leagues/${leagueId}`]} />);
     expect(
-      await screen.findByRole("cell", { name: "3 scores changed, 2 ratings changed, 1 game added, 1 game removed" }),
+      await screen.findByRole("cell", {
+        name: "3 games scored, 1 score corrected, 2 ratings changed, 1 game added, 1 game removed",
+      }),
     ).toBeInTheDocument();
     expect(screen.getByRole("cell", { name: "First snapshot" })).toBeInTheDocument();
   });
@@ -326,6 +336,10 @@ describe("the Fairness page", () => {
     return shown;
   }
 
+  function team<T extends { name: string }>(teams: T[], name: string): T {
+    return teams.find((team) => team.name === name)!;
+  }
+
   it("counts each team's timeslots, fields, rematches and blowouts", async () => {
     const leagueId = await newLeague();
     const league = tucLeague();
@@ -334,17 +348,16 @@ describe("the Fairness page", () => {
     await syncWith(leagueId, league);
 
     const { teams } = await fairnessOf(leagueId);
-    const team = (name: string) => teams.find((team) => team.name === name)!;
     // Week 2 repeats week 1's matchups and slots in the stand-in data.
-    expect(team("Team 1")).toMatchObject({
+    expect(team(teams, "Team 1")).toMatchObject({
       timeslots: { "19:00": 2 },
       fields: { "LAM A": 2 },
       rematches: [{ opponent: "Team 2", games: 2 }],
       blowouts: 1,
       scoredGames: 1,
     });
-    expect(team("Team 2")).toMatchObject({ blowouts: 1, scoredGames: 1 });
-    expect(team("Team 30")).toMatchObject({
+    expect(team(teams, "Team 2")).toMatchObject({ blowouts: 1, scoredGames: 1 });
+    expect(team(teams, "Team 30")).toMatchObject({
       timeslots: { "23:00": 2 },
       fields: { "LAM C": 2 },
       rematches: [{ opponent: "Team 29", games: 2 }],
@@ -363,45 +376,58 @@ describe("the Fairness page", () => {
     league.games.at(-1)!.result = { homeScore: 0, awayScore: 6, isDefault: true, homeRatingPoints: null };
     await syncWith(leagueId, league);
 
-    const { teams, historySource } = await fairnessOf(leagueId);
-    const team = (name: string) => teams.find((team) => team.name === name)!;
-    expect(historySource).toBe("rating points");
+    const { teams } = await fairnessOf(leagueId);
+    expect(team(teams, "Team 1").historySource).toBe("rating points");
+    expect(team(teams, "Team 30").historySource).toBe("rating points");
     // Team 1 (home) is rated 1500 now after +9 then −6, so it started at 1497.
-    expect(team("Team 1").history).toEqual([
+    expect(team(teams, "Team 1").history).toEqual([
       { week: 0, rating: 1497 },
       { week: 1, rating: 1506 },
       { week: 2, rating: 1500 },
     ]);
     // Team 2 (away, rated 1505) took the opposite: −9 then +6.
-    expect(team("Team 2").history).toEqual([
+    expect(team(teams, "Team 2").history).toEqual([
       { week: 0, rating: 1508 },
       { week: 1, rating: 1499 },
       { week: 2, rating: 1505 },
     ]);
     // Team 30 (rated 1645) lost 9 in week 1 and nothing for the default.
-    expect(team("Team 30").history).toEqual([
+    expect(team(teams, "Team 30").history).toEqual([
       { week: 0, rating: 1654 },
       { week: 1, rating: 1645 },
       { week: 2, rating: 1645 },
     ]);
-    expect(team("Team 30").scoredGames).toBe(1);
+    expect(team(teams, "Team 30").scoredGames).toBe(1);
   });
 
-  it("falls back to the ratings captured at each sync when rating points are missing", async () => {
+  it("falls back to the ratings captured at each sync for teams whose games lack rating points", async () => {
     const leagueId = await newLeague();
     await syncWith(leagueId, tucLeague());
     const later = tucLeague(40);
     for (const game of later.games.filter((game) => game.week === 2)) {
       game.result = { homeScore: 15, awayScore: 14, isDefault: false, homeRatingPoints: 2 };
     }
+    // Only Team 29 v Team 30 is missing its rating points.
     later.games.at(-1)!.result!.homeRatingPoints = null;
     await syncWith(leagueId, later);
 
-    const { teams, historySource } = await fairnessOf(leagueId);
-    expect(historySource).toBe("sync snapshots");
-    expect(teams.find((team) => team.name === "Team 1")!.history).toEqual([
-      { week: 1, rating: 1500 },
-      { week: 2, rating: 1540 },
-    ]);
+    const { teams } = await fairnessOf(leagueId);
+    expect(team(teams, "Team 30")).toMatchObject({
+      historySource: "sync snapshots",
+      history: [
+        { week: 1, rating: 1645 },
+        { week: 2, rating: 1685 },
+      ],
+    });
+    expect(team(teams, "Team 29").historySource).toBe("sync snapshots");
+    // Team 1 (rated 1540 now) still has every game's points: +9, then +2.
+    expect(team(teams, "Team 1")).toMatchObject({
+      historySource: "rating points",
+      history: [
+        { week: 0, rating: 1529 },
+        { week: 1, rating: 1538 },
+        { week: 2, rating: 1540 },
+      ],
+    });
   });
 });

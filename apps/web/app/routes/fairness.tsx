@@ -15,11 +15,11 @@ export async function loader(args: Args, deps?: AppDeps) {
   const league = await findLeague(resolved.databaseUrl, args.params.leagueId ?? "");
   if (!league) throw data("League not found", { status: 404 });
   const report = await fairness(resolved.databaseUrl, league.id, league.blowoutThreshold);
-  return { league, leagueName: report?.leagueName ?? null, historySource: report?.historySource, teams: report?.teams ?? [] };
+  return { league, leagueName: report?.leagueName ?? null, teams: report?.teams ?? [] };
 }
 
 export default function FairnessPage() {
-  const { league, leagueName, historySource, teams } = useLoaderData<typeof loader>();
+  const { league, leagueName, teams } = useLoaderData<typeof loader>();
   const fields = [...new Set(teams.flatMap((team) => Object.keys(team.fields)))].sort();
   return (
     <main>
@@ -30,17 +30,16 @@ export default function FairnessPage() {
       {teams.length ? (
         <>
           <p>
-            Blowouts are games won by {league.blowoutThreshold} or more. Rating history is{" "}
-            {historySource === "rating points"
-              ? "rebuilt from each game's rating points."
-              : "taken from the ratings captured at each sync, because some games have no rating points."}
+            Blowouts are games won by {league.blowoutThreshold} or more. Rating history is rebuilt from each
+            game's rating points; a team marked * has a scored game without rating points, so its history is the
+            ratings captured at each sync.
           </p>
           <table>
             <thead>
               <tr>
                 <th>Team</th>
-                {league.timeslots.map((slot) => (
-                  <th key={slot}>{slot}</th>
+                {league.timeslots.map((timeslot) => (
+                  <th key={timeslot}>{timeslot}</th>
                 ))}
                 {fields.map((field) => (
                   <th key={field}>{field}</th>
@@ -53,9 +52,12 @@ export default function FairnessPage() {
             <tbody>
               {teams.map((team) => (
                 <tr key={team.tucId}>
-                  <td>{team.name}</td>
-                  {league.timeslots.map((slot) => (
-                    <td key={slot}>{team.timeslots[slot] ?? 0}</td>
+                  <td>
+                    {team.name}
+                    {team.historySource === "sync snapshots" ? " *" : null}
+                  </td>
+                  {league.timeslots.map((timeslot) => (
+                    <td key={timeslot}>{team.timeslots[timeslot] ?? 0}</td>
                   ))}
                   {fields.map((field) => (
                     <td key={field}>{team.fields[field] ?? 0}</td>

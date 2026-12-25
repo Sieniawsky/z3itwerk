@@ -24,7 +24,8 @@ export type SnapshotSummary = {
 };
 
 export type SnapshotDiff = {
-  scoresChanged: number;
+  gamesScored: number;
+  scoresCorrected: number;
   ratingsChanged: number;
   gamesAdded: number;
   gamesRemoved: number;
@@ -125,10 +126,13 @@ export async function runSync(
     );
     if (previousId) {
       await client.query(
-        `INSERT INTO snapshot_diffs (snapshot_id, scores_changed, ratings_changed, games_added, games_removed)
+        `INSERT INTO snapshot_diffs (snapshot_id, games_scored, scores_corrected, ratings_changed, games_added,
+           games_removed)
          SELECT $1,
            (SELECT count(*) FROM snapshot_games c JOIN snapshot_games p USING (tuc_game_id)
-            WHERE c.snapshot_id = $1 AND p.snapshot_id = $2
+            WHERE c.snapshot_id = $1 AND p.snapshot_id = $2 AND p.home_score IS NULL AND c.home_score IS NOT NULL),
+           (SELECT count(*) FROM snapshot_games c JOIN snapshot_games p USING (tuc_game_id)
+            WHERE c.snapshot_id = $1 AND p.snapshot_id = $2 AND p.home_score IS NOT NULL
               AND (c.home_score, c.away_score, c.is_default) IS DISTINCT FROM (p.home_score, p.away_score, p.is_default)),
            (SELECT count(*) FROM snapshot_teams c JOIN snapshot_teams p USING (tuc_team_id)
             WHERE c.snapshot_id = $1 AND p.snapshot_id = $2 AND c.rating <> p.rating),
@@ -179,7 +183,7 @@ export async function snapshots(databaseUrl: string, leagueId: string): Promise<
        (SELECT count(*)::int FROM snapshot_games g WHERE g.snapshot_id = s.id AND g.home_score IS NOT NULL)
          AS "playedCount",
        CASE WHEN d.snapshot_id IS NULL THEN NULL ELSE json_build_object(
-         'scoresChanged', d.scores_changed, 'ratingsChanged', d.ratings_changed,
+         'gamesScored', d.games_scored, 'scoresCorrected', d.scores_corrected, 'ratingsChanged', d.ratings_changed,
          'gamesAdded', d.games_added, 'gamesRemoved', d.games_removed) END AS diff
      FROM sync_snapshots s LEFT JOIN snapshot_diffs d ON d.snapshot_id = s.id WHERE s.league_id = $1 ORDER BY s.id DESC`,
     [leagueId],

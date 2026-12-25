@@ -15,11 +15,12 @@ export type TeamFairness = {
   scoredGames: number;
   /** Rating after each week with scores; week 0 is the starting rating. */
   history: RatingPoint[];
+  /** Rebuilt from rating points, unless one of the team's scored games has none. */
+  historySource: "rating points" | "sync snapshots";
 };
 
 export type Fairness = {
   leagueName: string;
-  historySource: "rating points" | "sync snapshots";
   teams: TeamFairness[];
 };
 
@@ -63,17 +64,20 @@ export async function fairness(
 
   const scored = games.filter((game) => game.homeScore !== null && !game.isDefault);
   // TUC gives no rating points for defaults, so only scored games can be missing them.
-  const reconstruct = scored.every((game) => game.homeRatingPoints !== null);
-  const history = reconstruct ? historyFromPoints(teams, games) : await historyFromSnapshots(databaseUrl, leagueId);
+  const lacksPoints = new Set(
+    scored.filter((game) => game.homeRatingPoints === null).flatMap((game) => [game.homeTeamId, game.awayTeamId]),
+  );
+  const fromPoints = historyFromPoints(teams, games);
+  const fromSnapshots = lacksPoints.size ? await historyFromSnapshots(databaseUrl, leagueId) : new Map();
   const names = new Map(teams.map((team) => [team.tucId, team.name]));
 
   return {
     leagueName: snapshot.leagueName,
-    historySource: reconstruct ? "rating points" : "sync snapshots",
     teams: teams.map((team) => {
       const own = games.filter((game) => game.homeTeamId === team.tucId || game.awayTeamId === team.tucId);
       const opponents = tally(own.map((game) => (game.homeTeamId === team.tucId ? game.awayTeamId : game.homeTeamId)));
       const ownScored = own.filter((game) => scored.includes(game));
+      const fallback = lacksPoints.has(team.tucId);
       return {
         ...team,
         timeslots: tally(own.map((game) => game.timeslot)),
@@ -83,7 +87,8 @@ export async function fairness(
           .map(([id, count]) => ({ opponent: names.get(id) ?? id, games: count })),
         blowouts: ownScored.filter((game) => Math.abs(game.homeScore! - game.awayScore!) >= blowoutThreshold).length,
         scoredGames: ownScored.length,
-        history: history.get(team.tucId) ?? [],
+        history: (fallback ? fromSnapshots : fromPoints).get(team.tucId) ?? [],
+        historySource: fallback ? "sync snapshots" : "rating points",
       };
     }),
   };
