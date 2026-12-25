@@ -1,11 +1,14 @@
+import { render, screen } from "@testing-library/react";
 import { LoginRequired, type SyncedLeague } from "@z3itwerk/scraper";
+import { createRoutesStub } from "react-router";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { prepareDatabase } from "../app/db.server";
 import type { AppDeps } from "../app/deps.server";
 import { hashPassword } from "../app/password.server";
 import { poolFor } from "../app/pool.server";
 import { runSync } from "../app/sync.server";
-import { action as startSync, loader as dashboard } from "../app/routes/league";
+import { loader as fairnessLoader } from "../app/routes/fairness";
+import LeaguePage, { action as startSync, loader as dashboard } from "../app/routes/league";
 import { action as login } from "../app/routes/login";
 import { action as addLeague, loader as leagues } from "../app/routes/leagues";
 
@@ -156,30 +159,30 @@ function tucLeague(ratingShift = 0): SyncedLeague {
   return { name: "2026 Fall Indoor Monday West", teams, games };
 }
 
+async function newLeague(): Promise<string> {
+  const response = await addLeague(
+    { request: form("http://localhost/leagues", { tucUrl: leagueUrl, seasonLength: "10" }) },
+    deps(),
+  );
+  if (!(response instanceof Response)) throw new Error("expected a redirect");
+  return response.headers.get("Location")!.split("/").pop()!;
+}
+
+function show(leagueId: string, started: string[] = []) {
+  return dashboard(
+    { request: get(`http://localhost/leagues/${leagueId}`), params: { leagueId } },
+    deps({ startSync: async (id) => void started.push(id) }),
+  );
+}
+
+async function requestSync(leagueId: string, started: string[]) {
+  return startSync(
+    { request: form(`http://localhost/leagues/${leagueId}`, {}), params: { leagueId } },
+    deps({ startSync: async (id) => void started.push(id) }),
+  );
+}
+
 describe("syncing a league", () => {
-  async function newLeague(): Promise<string> {
-    const response = await addLeague(
-      { request: form("http://localhost/leagues", { tucUrl: leagueUrl, seasonLength: "10" }) },
-      deps(),
-    );
-    if (!(response instanceof Response)) throw new Error("expected a redirect");
-    return response.headers.get("Location")!.split("/").pop()!;
-  }
-
-  function show(leagueId: string, started: string[] = []) {
-    return dashboard(
-      { request: get(`http://localhost/leagues/${leagueId}`), params: { leagueId } },
-      deps({ startSync: async (id) => void started.push(id) }),
-    );
-  }
-
-  async function requestSync(leagueId: string, started: string[]) {
-    return startSync(
-      { request: form(`http://localhost/leagues/${leagueId}`, {}), params: { leagueId } },
-      deps({ startSync: async (id) => void started.push(id) }),
-    );
-  }
-
   it("runs in the background and reports progress, then the new snapshot", async () => {
     const leagueId = await newLeague();
     const started: string[] = [];
@@ -270,5 +273,135 @@ describe("syncing a league", () => {
       latestSync: { status: "login_required" },
       snapshots: [],
     });
+  });
+});
+
+async function syncWith(leagueId: string, league: SyncedLeague) {
+  const started: string[] = [];
+  await requestSync(leagueId, started);
+  await runSync(databaseUrl, started[0]!, async () => league);
+}
+
+async function dashboardOf(leagueId: string) {
+  const shown = await show(leagueId);
+  if (shown instanceof Response) throw new Error("expected a dashboard");
+  return shown;
+}
+
+describe("re-sync diffs", () => {
+  it("summarizes what changed since the previous snapshot", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    const next = tucLeague();
+    // Week 2 gets three scores, two teams' ratings move, one week-2 game is dropped and a week-3 game added.
+    for (const game of next.games.filter((game) => game.week === 2).slice(0, 3)) {
+      game.result = { homeScore: 13, awayScore: 6, isDefault: false, homeRatingPoints: 4 };
+    }
+    next.teams[0]!.rating += 4;
+    next.teams[1]!.rating -= 4;
+    next.games = next.games.filter((game) => game.tucId !== 55214);
+    next.games.push({ ...next.games[0]!, tucId: 55300, week: 3, date: "2026-12-07", result: null });
+    await syncWith(leagueId, next);
+
+    const shown = await dashboardOf(leagueId);
+    expect(shown.snapshots[0]!.diff).toEqual({ scoresChanged: 3, ratingsChanged: 2, gamesAdded: 1, gamesRemoved: 1 });
+    expect(shown.snapshots[1]!.diff).toBeNull();
+
+    const Stub = createRoutesStub([{ path: "/leagues/:leagueId", Component: LeaguePage, loader: () => shown }]);
+    render(<Stub initialEntries={[`/leagues/${leagueId}`]} />);
+    expect(
+      await screen.findByRole("cell", { name: "3 scores changed, 2 ratings changed, 1 game added, 1 game removed" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "First snapshot" })).toBeInTheDocument();
+  });
+});
+
+describe("the Fairness page", () => {
+  async function fairnessOf(leagueId: string) {
+    const shown = await fairnessLoader(
+      { request: get(`http://localhost/leagues/${leagueId}/fairness`), params: { leagueId } },
+      deps(),
+    );
+    if (shown instanceof Response) throw new Error("expected the fairness page");
+    return shown;
+  }
+
+  it("counts each team's timeslots, fields, rematches and blowouts", async () => {
+    const leagueId = await newLeague();
+    const league = tucLeague();
+    // Team 1 beats Team 2 by 10 in week 1: a blowout at the default threshold of 7. 15–12 elsewhere is not.
+    league.games[0]!.result = { homeScore: 15, awayScore: 5, isDefault: false, homeRatingPoints: 20 };
+    await syncWith(leagueId, league);
+
+    const { teams } = await fairnessOf(leagueId);
+    const team = (name: string) => teams.find((team) => team.name === name)!;
+    // Week 2 repeats week 1's matchups and slots in the stand-in data.
+    expect(team("Team 1")).toMatchObject({
+      timeslots: { "19:00": 2 },
+      fields: { "LAM A": 2 },
+      rematches: [{ opponent: "Team 2", games: 2 }],
+      blowouts: 1,
+      scoredGames: 1,
+    });
+    expect(team("Team 2")).toMatchObject({ blowouts: 1, scoredGames: 1 });
+    expect(team("Team 30")).toMatchObject({
+      timeslots: { "23:00": 2 },
+      fields: { "LAM C": 2 },
+      rematches: [{ opponent: "Team 29", games: 2 }],
+      blowouts: 0,
+      scoredGames: 1,
+    });
+  });
+
+  it("rebuilds weekly rating history from rating points", async () => {
+    const leagueId = await newLeague();
+    const league = tucLeague();
+    for (const game of league.games.filter((game) => game.week === 2)) {
+      game.result = { homeScore: 10, awayScore: 15, isDefault: false, homeRatingPoints: -6 };
+    }
+    // Team 30's week 2 game is a default, which carries no rating points.
+    league.games.at(-1)!.result = { homeScore: 0, awayScore: 6, isDefault: true, homeRatingPoints: null };
+    await syncWith(leagueId, league);
+
+    const { teams, historySource } = await fairnessOf(leagueId);
+    const team = (name: string) => teams.find((team) => team.name === name)!;
+    expect(historySource).toBe("rating points");
+    // Team 1 (home) is rated 1500 now after +9 then −6, so it started at 1497.
+    expect(team("Team 1").history).toEqual([
+      { week: 0, rating: 1497 },
+      { week: 1, rating: 1506 },
+      { week: 2, rating: 1500 },
+    ]);
+    // Team 2 (away, rated 1505) took the opposite: −9 then +6.
+    expect(team("Team 2").history).toEqual([
+      { week: 0, rating: 1508 },
+      { week: 1, rating: 1499 },
+      { week: 2, rating: 1505 },
+    ]);
+    // Team 30 (rated 1645) lost 9 in week 1 and nothing for the default.
+    expect(team("Team 30").history).toEqual([
+      { week: 0, rating: 1654 },
+      { week: 1, rating: 1645 },
+      { week: 2, rating: 1645 },
+    ]);
+    expect(team("Team 30").scoredGames).toBe(1);
+  });
+
+  it("falls back to the ratings captured at each sync when rating points are missing", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    const later = tucLeague(40);
+    for (const game of later.games.filter((game) => game.week === 2)) {
+      game.result = { homeScore: 15, awayScore: 14, isDefault: false, homeRatingPoints: 2 };
+    }
+    later.games.at(-1)!.result!.homeRatingPoints = null;
+    await syncWith(leagueId, later);
+
+    const { teams, historySource } = await fairnessOf(leagueId);
+    expect(historySource).toBe("sync snapshots");
+    expect(teams.find((team) => team.name === "Team 1")!.history).toEqual([
+      { week: 1, rating: 1500 },
+      { week: 2, rating: 1540 },
+    ]);
   });
 });
