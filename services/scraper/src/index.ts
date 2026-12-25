@@ -106,7 +106,9 @@ export async function sync(
       result: await result(cells.eq(5).text(), () => ratingPoints(get, tucId, homeTeamId)),
     });
   }
-  return { name: view("h2").first().text().trim(), teams, games };
+  const name = view(".leagues.view > h2").first().text().trim();
+  if (!name) throw new Error("TUC's league page has no league name; its layout may have changed");
+  return { name, teams, games };
 }
 
 async function result(
