@@ -86,6 +86,17 @@ describe("sync", () => {
     expect(league.teams).toContainEqual({ tucId: 10730, name: "Lucky Huckers", rating: 1571 });
   });
 
+  it("takes the league name from the league page, not a logged-in account prompt", async () => {
+    const view = `${tuc}/leagues/view?league=932`;
+    const pages = withGamePages(activeLeague(), "932", () => page("active/game-tie.html"));
+    // Logged in, TUC shows a Drupal prompt with its own <h2> above the page content.
+    pages[view] = pages[view]!.replace("<body", "<h2>Double-check your details</h2><body");
+
+    const league = await sync(view, credentials, fakeTuc(pages).fetch);
+
+    expect(league.name).toBe("2026 Fall Indoor Monday West - Mixed League @ LAMPORT");
+  });
+
   it("imports every game with its week, slot, teams, score and rating points", async () => {
     const pages = withGamePages(completedLeague(), "885", () => page("completed/game-normal.html"));
     const { fetch, requested } = fakeTuc(pages);
