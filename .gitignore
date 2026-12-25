@@ -1,0 +1,52 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+build/
+dist/
+.react-router/
+*.tsbuildinfo
+
+# SST
+.sst/
+sst-env.d.ts
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# Test and coverage output
+coverage/
+htmlcov/
+.coverage
+playwright-report/
+test-results/
+
+# Environment and secrets (TUC credentials, admin password, AWS profiles)
+.env
+.env.*
+!.env.example
+*.pem
+
+# Local Postgres data
+.data/
+pgdata/
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# OS and editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json

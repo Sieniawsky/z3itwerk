@@ -1,0 +1,125 @@
+{
+  "schemaVersion": "1",
+  "games": [
+    {
+      "field": "Field 1",
+      "timeslot": "7pm",
+      "teams": [
+        "Team 1",
+        "Team 2"
+      ]
+    },
+    {
+      "field": "Field 2",
+      "timeslot": "7pm",
+      "teams": [
+        "Team 3",
+        "Team 4"
+      ]
+    },
+    {
+      "field": "Field 3",
+      "timeslot": "7pm",
+      "teams": [
+        "Team 5",
+        "Team 6"
+      ]
+    },
+    {
+      "field": "Field 1",
+      "timeslot": "8pm",
+      "teams": [
+        "Team 7",
+        "Team 8"
+      ]
+    },
+    {
+      "field": "Field 2",
+      "timeslot": "8pm",
+      "teams": [
+        "Team 9",
+        "Team 10"
+      ]
+    },
+    {
+      "field": "Field 3",
+      "timeslot": "8pm",
+      "teams": [
+        "Team 11",
+        "Team 12"
+      ]
+    },
+    {
+      "field": "Field 1",
+      "timeslot": "9pm",
+      "teams": [
+        "Team 13",
+        "Team 14"
+      ]
+    },
+    {
+      "field": "Field 2",
+      "timeslot": "9pm",
+      "teams": [
+        "Team 15",
+        "Team 16"
+      ]
+    },
+    {
+      "field": "Field 3",
+      "timeslot": "9pm",
+      "teams": [
+        "Team 17",
+        "Team 18"
+      ]
+    },
+    {
+      "field": "Field 1",
+      "timeslot": "10pm",
+      "teams": [
+        "Team 19",
+        "Team 20"
+      ]
+    },
+    {
+      "field": "Field 2",
+      "timeslot": "10pm",
+      "teams": [
+        "Team 21",
+        "Team 22"
+      ]
+    },
+    {
+      "field": "Field 3",
+      "timeslot": "10pm",
+      "teams": [
+        "Team 23",
+        "Team 24"
+      ]
+    },
+    {
+      "field": "Field 1",
+      "timeslot": "11pm",
+      "teams": [
+        "Team 25",
+        "Team 26"
+      ]
+    },
+    {
+      "field": "Field 2",
+      "timeslot": "11pm",
+      "teams": [
+        "Team 27",
+        "Team 28"
+      ]
+    },
+    {
+      "field": "Field 3",
+      "timeslot": "11pm",
+      "teams": [
+        "Team 29",
+        "Team 30"
+      ]
+    }
+  ]
+}

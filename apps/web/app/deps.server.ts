@@ -1,0 +1,122 @@
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import {
+  parseSolveProblem,
+  parseSolveResult,
+  type SolveProblem,
+  type SolveResult,
+} from "@z3itwerk/schema";
+
+export type AppDeps = {
+  solve: (problem: SolveProblem) => Promise<SolveResult>;
+  databaseUrl: string;
+  passwordHash: string;
+  sessionSecret: string;
+};
+
+export async function productionDeps(): Promise<AppDeps> {
+  return {
+    databaseUrl: process.env.DATABASE_URL ?? (await databaseUrlFromLink()),
+    passwordHash:
+      process.env.ADMIN_PASSWORD_HASH ?? (await readSecret(process.env.ADMIN_PASSWORD_SECRET_ID)),
+    sessionSecret: process.env.SESSION_SECRET ?? (await readSecret(process.env.SESSION_SECRET_ID)),
+    solve: process.env.ENGINE === "subprocess" ? solveViaSubprocess : solveViaLambda,
+  };
+}
+
+async function databaseUrlFromLink(): Promise<string> {
+  const database = (await sstLinks()).Database;
+  const user = encodeURIComponent(database.username);
+  const password = encodeURIComponent(database.password);
+  return `postgres://${user}:${password}@${database.host}:${database.port}/${database.database}`;
+}
+
+type SstLinks = {
+  Database: {
+    host: string;
+    port: number;
+    username: string;
+    password: string;
+    database: string;
+  };
+  Engine: { name: string };
+};
+
+export async function sstLinks(
+  load: () => Promise<{ Resource: SstLinks }> = async () => {
+    const { Resource } = await import("sst/resource");
+    return { Resource: Resource as unknown as SstLinks };
+  },
+): Promise<SstLinks> {
+  const { Resource } = await load();
+  return {
+    Database: {
+      host: Resource.Database.host,
+      port: Resource.Database.port,
+      username: Resource.Database.username,
+      password: Resource.Database.password,
+      database: Resource.Database.database,
+    },
+    Engine: { name: Resource.Engine.name },
+  };
+}
+
+async function readSecret(id: string | undefined): Promise<string> {
+  if (!id) throw new Error("Secret id is not configured");
+  const { GetSecretValueCommand, SecretsManagerClient } = await import(
+    "@aws-sdk/client-secrets-manager"
+  );
+  const response = await new SecretsManagerClient({}).send(
+    new GetSecretValueCommand({ SecretId: id }),
+  );
+  if (!response.SecretString) throw new Error(`Secret ${id} has no value`);
+  return response.SecretString;
+}
+
+async function solveViaLambda(problem: SolveProblem): Promise<SolveResult> {
+  const parsed = parseSolveProblem(problem);
+  const { InvokeCommand, LambdaClient } = await import("@aws-sdk/client-lambda");
+  const engine = (await sstLinks()).Engine;
+  const response = await new LambdaClient({}).send(
+    new InvokeCommand({
+      FunctionName: engine.name,
+      Payload: Buffer.from(JSON.stringify(parsed)),
+    }),
+  );
+  const payload = Buffer.from(response.Payload ?? []).toString();
+  if (response.FunctionError) throw new Error(payload || response.FunctionError);
+  return parseSolveResult(JSON.parse(payload));
+}
+
+function solveViaSubprocess(problem: SolveProblem): Promise<SolveResult> {
+  const parsed = parseSolveProblem(problem);
+  const solverDir = fileURLToPath(new URL("../../../services/solver", import.meta.url));
+  return new Promise((resolve, reject) => {
+    const child = spawn("uv", ["run", "--directory", solverDir, "python", "-m", "solver.local"], {
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code !== 0) {
+        reject(new Error(stderr || `Engine exited ${code}`));
+        return;
+      }
+      try {
+        resolve(parseSolveResult(JSON.parse(stdout)));
+      } catch (error) {
+        reject(error);
+      }
+    });
+    child.stdin.end(JSON.stringify(parsed));
+  });
+}
