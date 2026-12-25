@@ -36,6 +36,7 @@ describe("scheduler session and schedule", () => {
       passwordHash,
       sessionSecret,
       solve: solve ?? (async () => thirtyTeamResult),
+      startSync: async () => undefined,
     };
   }
 

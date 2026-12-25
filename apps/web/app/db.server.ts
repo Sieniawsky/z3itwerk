@@ -1,4 +1,4 @@
-import { Pool } from "pg";
+import { poolFor } from "./pool.server";
 
 const migrations = import.meta.glob("../migrations/*.sql", {
   query: "?raw",
@@ -6,7 +6,6 @@ const migrations = import.meta.glob("../migrations/*.sql", {
   eager: true,
 }) as Record<string, string>;
 
-const pools = new Map<string, Pool>();
 const lockId = 814201;
 
 export async function prepareDatabase(databaseUrl: string): Promise<void> {
@@ -44,20 +43,6 @@ export async function prepareDatabase(databaseUrl: string): Promise<void> {
     await client.query("SELECT pg_advisory_unlock($1)", [lockId]).catch(() => undefined);
     client.release();
   }
-}
-
-function poolFor(databaseUrl: string): Pool {
-  const existing = pools.get(databaseUrl);
-  if (existing) return existing;
-  const host = new URL(databaseUrl).hostname;
-  const local = host === "localhost" || host === "127.0.0.1";
-  const pool = new Pool({
-    connectionString: databaseUrl,
-    ssl: local ? undefined : { rejectUnauthorized: false },
-    allowExitOnIdle: true,
-  });
-  pools.set(databaseUrl, pool);
-  return pool;
 }
 
 function migrationFiles(): Array<[string, string]> {

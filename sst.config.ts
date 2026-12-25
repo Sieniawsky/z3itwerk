@@ -45,10 +45,27 @@ export default $config({
       recoveryWindowInDays: $app.stage === "prod" ? 30 : 0,
     });
 
+    // JSON: {"username": "…", "password": "…"}. Set its value by hand, outside SST.
+    const tucCredentials = new aws.secretsmanager.Secret("TucCredentials", {
+      name: `${$app.name}/${$app.stage}/tuc-credentials`,
+      recoveryWindowInDays: $app.stage === "prod" ? 30 : 0,
+    });
+
+    const syncWorker = new sst.aws.Function("SyncWorker", {
+      handler: "apps/web/app/sync-worker.handler",
+      vpc,
+      link: [database],
+      timeout: "5 minutes",
+      // A retry would log in to TUC again, and Drupal rate-limits failed logins.
+      retries: 0,
+      permissions: [{ actions: ["secretsmanager:GetSecretValue"], resources: [tucCredentials.arn] }],
+      environment: { TUC_CREDENTIALS_SECRET_ID: tucCredentials.name },
+    });
+
     new sst.aws.React("Web", {
       path: "apps/web",
       vpc,
-      link: [database, engine],
+      link: [database, engine, syncWorker],
       permissions: [
         {
           actions: ["secretsmanager:GetSecretValue"],

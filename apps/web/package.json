@@ -18,6 +18,7 @@
     "@react-router/node": "^7.9.5",
     "@react-router/serve": "^7.9.5",
     "@z3itwerk/schema": "workspace:*",
+    "@z3itwerk/scraper": "workspace:*",
     "isbot": "^5.1.31",
     "pg": "^8.16.3",
     "react": "^19.2.0",

@@ -1,0 +1,134 @@
+import { useEffect } from "react";
+import { Form, Link, data, redirect, useActionData, useLoaderData, useRevalidator } from "react-router";
+import { prepareDatabase } from "../db.server";
+import type { AppDeps } from "../deps.server";
+import { productionDeps } from "../deps.server";
+import { findLeague } from "../leagues.server";
+import { beginSync, finishSync, latestSync, snapshots } from "../sync.server";
+import { readAuthenticated } from "../session.server";
+
+type Args = { request: Request; params: { leagueId?: string } };
+
+export async function loader(args: Args, deps?: AppDeps) {
+  const resolved = deps ?? (await productionDeps());
+  if (!(await readAuthenticated(args.request, resolved.sessionSecret))) return redirect("/login");
+  await prepareDatabase(resolved.databaseUrl);
+  const league = await findLeague(resolved.databaseUrl, args.params.leagueId ?? "");
+  if (!league) throw data("League not found", { status: 404 });
+  return {
+    league,
+    latestSync: await latestSync(resolved.databaseUrl, league.id),
+    snapshots: await snapshots(resolved.databaseUrl, league.id),
+  };
+}
+
+export async function action(args: Args, deps?: AppDeps) {
+  const resolved = deps ?? (await productionDeps());
+  if (!(await readAuthenticated(args.request, resolved.sessionSecret))) return redirect("/login");
+  await prepareDatabase(resolved.databaseUrl);
+  const league = await findLeague(resolved.databaseUrl, args.params.leagueId ?? "");
+  if (!league) throw data("League not found", { status: 404 });
+  const syncId = await beginSync(resolved.databaseUrl, league.id);
+  if (!syncId) return data({ error: "A sync is already running for this league." }, { status: 409 });
+  try {
+    await resolved.startSync(syncId);
+  } catch (error) {
+    // Otherwise the sync would block the league until it went stale.
+    await finishSync(resolved.databaseUrl, syncId, "failed", "The sync could not be started.");
+    throw error;
+  }
+  return { started: syncId };
+}
+
+const statusText = {
+  running: "Sync in progress…",
+  succeeded: "Last sync succeeded.",
+  failed: "Last sync failed.",
+  login_required: "Login required: TUC rejected the stored credentials. Update them, then sync again.",
+} as const;
+
+export default function LeaguePage() {
+  const { league, latestSync, snapshots } = useLoaderData<typeof loader>();
+  const result = useActionData<typeof action>();
+  const revalidator = useRevalidator();
+  const running = latestSync?.status === "running";
+
+  // Poll the sync's status record while it runs.
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(() => {
+      if (revalidator.state === "idle") void revalidator.revalidate();
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [running, revalidator]);
+
+  return (
+    <main>
+      <p>
+        <Link to="/leagues">Leagues</Link>
+      </p>
+      <h1>{snapshots[0]?.leagueName ?? league.tucUrl}</h1>
+      <dl>
+        <dt>TUC</dt>
+        <dd>
+          <a href={league.tucUrl}>{league.tucUrl}</a>
+        </dd>
+        <dt>Teams</dt>
+        <dd>{league.teamCount}</dd>
+        <dt>Fields</dt>
+        <dd>{league.fieldCount}</dd>
+        <dt>Timeslots</dt>
+        <dd>{league.timeslots.join(", ")}</dd>
+        <dt>Season length</dt>
+        <dd>{league.seasonLength} weeks</dd>
+        <dt>Blowout threshold</dt>
+        <dd>{league.blowoutThreshold} points</dd>
+        <dt>Default rating window</dt>
+        <dd>{league.ratingWindow}</dd>
+      </dl>
+
+      <h2>Sync</h2>
+      <Form method="post">
+        <button type="submit" disabled={running}>
+          Sync from TUC
+        </button>
+      </Form>
+      {latestSync ? (
+        <p role="status">
+          {statusText[latestSync.status]}
+          {latestSync.finishedAt ? ` Finished ${new Date(latestSync.finishedAt).toLocaleString()}.` : null}
+          {latestSync.status === "failed" && latestSync.error ? ` ${latestSync.error}` : null}
+        </p>
+      ) : (
+        <p role="status">Not synced yet.</p>
+      )}
+      {result && "error" in result ? <p role="alert">{result.error}</p> : null}
+
+      <h2>Sync snapshots</h2>
+      {snapshots.length ? (
+        <table>
+          <thead>
+            <tr>
+              <th>Captured</th>
+              <th>Teams</th>
+              <th>Games</th>
+              <th>Played</th>
+            </tr>
+          </thead>
+          <tbody>
+            {snapshots.map((snapshot) => (
+              <tr key={snapshot.id}>
+                <td>{new Date(snapshot.capturedAt).toLocaleString()}</td>
+                <td>{snapshot.teamCount}</td>
+                <td>{snapshot.gameCount}</td>
+                <td>{snapshot.playedCount}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p>No snapshots yet.</p>
+      )}
+    </main>
+  );
+}
