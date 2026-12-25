@@ -15,6 +15,8 @@ export default $config({
       engine: "postgres",
       vpc,
       database: "z3itwerk",
+      // Lets IAM users run SQL over HTTPS (aws rds-data) to inspect non-prod data.
+      dataApi: $app.stage !== "prod",
       scaling: {
         min: "0 ACU",
         max: "1 ACU",
