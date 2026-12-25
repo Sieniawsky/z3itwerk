@@ -42,9 +42,23 @@ type SstLinks = {
   Engine: { name: string };
 };
 
-async function sstLinks(): Promise<SstLinks> {
-  const { Resource } = await import("sst/resource");
-  return Resource as unknown as SstLinks;
+export async function sstLinks(
+  load: () => Promise<{ Resource: SstLinks }> = async () => {
+    const { Resource } = await import("sst/resource");
+    return { Resource: Resource as unknown as SstLinks };
+  },
+): Promise<SstLinks> {
+  const { Resource } = await load();
+  return {
+    Database: {
+      host: Resource.Database.host,
+      port: Resource.Database.port,
+      username: Resource.Database.username,
+      password: Resource.Database.password,
+      database: Resource.Database.database,
+    },
+    Engine: { name: Resource.Engine.name },
+  };
 }
 
 async function readSecret(id: string | undefined): Promise<string> {

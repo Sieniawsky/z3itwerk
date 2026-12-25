@@ -14,7 +14,7 @@ Early development. The walking skeleton signs in, stores migrations in Postgres,
 
 ```bash
 pnpm db
-pnpm --filter @z3itwerk/web hash-password "your-password"
+pnpm --silent --filter @z3itwerk/web hash-password "your-password"
 ```
 
 Put the printed hash in `ADMIN_PASSWORD_HASH` and any long random string in `SESSION_SECRET` (see `.env.example`), with `ENGINE=subprocess` and `DATABASE_URL` pointing at the Docker database. Then:
@@ -28,7 +28,7 @@ pnpm --filter @z3itwerk/web dev
 ```bash
 aws secretsmanager put-secret-value \
   --secret-id z3itwerk/dev/admin-password-hash \
-  --secret-string "$(pnpm --filter @z3itwerk/web hash-password 'your-password')"
+  --secret-string "$(pnpm --silent --filter @z3itwerk/web hash-password 'your-password')"
 aws secretsmanager put-secret-value \
   --secret-id z3itwerk/dev/session-secret \
   --secret-string "$(openssl rand -base64 32)"
