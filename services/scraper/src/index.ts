@@ -1,4 +1,5 @@
-import { load } from "cheerio";
+// cheerio/slim: the full entry bundles undici, whose node:sqlite import breaks the Lambda.
+import { load } from "cheerio/slim";
 
 const tuc = "https://www.tuc.org/zuluru";
 const login = "https://www.tuc.org/user/login";

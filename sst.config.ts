@@ -62,7 +62,7 @@ export default $config({
       environment: { TUC_CREDENTIALS_SECRET_ID: tucCredentials.name },
     });
 
-    new sst.aws.React("Web", {
+    const web = new sst.aws.React("Web", {
       path: "apps/web",
       vpc,
       link: [database, engine, syncWorker],
@@ -78,5 +78,8 @@ export default $config({
         ...($dev ? { ENGINE: "subprocess" } : {}),
       },
     });
+
+    // Printed after each deploy and written to .sst/outputs.json.
+    return { url: web.url };
   },
 });
