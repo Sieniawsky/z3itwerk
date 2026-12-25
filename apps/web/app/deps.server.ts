@@ -6,9 +6,12 @@ import {
   type SolveProblem,
   type SolveResult,
 } from "@z3itwerk/schema";
+import { postgresUrl } from "./pool.server";
 
 export type AppDeps = {
   solve: (problem: SolveProblem) => Promise<SolveResult>;
+  /** Starts a running Sync in the background; it must not wait for the Sync to finish. */
+  startSync: (syncId: string) => Promise<void>;
   databaseUrl: string;
   passwordHash: string;
   sessionSecret: string;
@@ -21,14 +24,25 @@ export async function productionDeps(): Promise<AppDeps> {
       process.env.ADMIN_PASSWORD_HASH ?? (await readSecret(process.env.ADMIN_PASSWORD_SECRET_ID)),
     sessionSecret: process.env.SESSION_SECRET ?? (await readSecret(process.env.SESSION_SECRET_ID)),
     solve: process.env.ENGINE === "subprocess" ? solveViaSubprocess : solveViaLambda,
+    startSync: startSyncViaLambda,
   };
 }
 
+async function startSyncViaLambda(syncId: string): Promise<void> {
+  const { InvokeCommand, LambdaClient } = await import("@aws-sdk/client-lambda");
+  const worker = (await sstLinks()).SyncWorker;
+  // "Event" queues the invocation and returns at once; the worker updates the Sync's status record.
+  await new LambdaClient({}).send(
+    new InvokeCommand({
+      FunctionName: worker.name,
+      InvocationType: "Event",
+      Payload: Buffer.from(JSON.stringify({ syncId })),
+    }),
+  );
+}
+
 async function databaseUrlFromLink(): Promise<string> {
-  const database = (await sstLinks()).Database;
-  const user = encodeURIComponent(database.username);
-  const password = encodeURIComponent(database.password);
-  return `postgres://${user}:${password}@${database.host}:${database.port}/${database.database}`;
+  return postgresUrl((await sstLinks()).Database);
 }
 
 type SstLinks = {
@@ -40,6 +54,7 @@ type SstLinks = {
     database: string;
   };
   Engine: { name: string };
+  SyncWorker: { name: string };
 };
 
 export async function sstLinks(
@@ -58,10 +73,11 @@ export async function sstLinks(
       database: Resource.Database.database,
     },
     Engine: { name: Resource.Engine.name },
+    SyncWorker: { name: Resource.SyncWorker.name },
   };
 }
 
-async function readSecret(id: string | undefined): Promise<string> {
+export async function readSecret(id: string | undefined): Promise<string> {
   if (!id) throw new Error("Secret id is not configured");
   const { GetSecretValueCommand, SecretsManagerClient } = await import(
     "@aws-sdk/client-secrets-manager"

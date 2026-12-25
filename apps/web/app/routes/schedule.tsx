@@ -1,5 +1,5 @@
 import { thirtyTeamProblem, parseSolveResult, type SolveResult } from "@z3itwerk/schema";
-import { Form, redirect, useActionData } from "react-router";
+import { Form, Link, redirect, useActionData } from "react-router";
 import { prepareDatabase } from "../db.server";
 import type { AppDeps } from "../deps.server";
 import { productionDeps } from "../deps.server";
@@ -26,6 +26,9 @@ export default function SchedulePage() {
   const timeslots = unique(schedule?.games.map((game) => game.timeslot) ?? []);
   return (
     <main>
+      <p>
+        <Link to="/leagues">Leagues</Link>
+      </p>
       <h1>Schedule</h1>
       <Form method="post">
         <button type="submit">Generate schedule</button>

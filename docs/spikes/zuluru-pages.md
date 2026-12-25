@@ -9,6 +9,8 @@ Issue #3. Checked on 2026-12-24 against Zuluru 3.5.0 at `https://www.tuc.org/zul
 
 Every page a **Sync** needs (**Teams**, **Ratings**, every **Game**, scores and per-game **Rating points**) is served to anonymous visitors. Logging in adds only coordinator/admin links and personal data, which we don't want. **Recommendation:** the scraper fetches anonymously, and the "login required" path is dropped or kept dormant. This changes the PRD and ADR-0003, which assume a credentialed scrape, so it needs a decision before #5.
 
+**Decision (#5): keep the login.** Playoff weeks can be previewed in Zuluru before they are published, but only by a logged-in user, and playoff runs need them. Every **Sync** logs in first, as described below, and a rejected login gives "login required" with no retry. Parsing the playoff preview pages is left to #21 and #23.
+
 ## Login (if we keep it)
 
 - The Zuluru form at `/zuluru/users/login` **does not accept TUC credentials**: it answers "Username or password is incorrect". TUC authenticates through its Drupal site, and Zuluru's own "Login" link points there.
