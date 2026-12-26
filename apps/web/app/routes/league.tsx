@@ -17,7 +17,7 @@ import { latestSnapshot } from "../runs.server";
 import { beginSync, finishSync, latestSync, snapshots, type SnapshotDiff } from "../sync.server";
 import { readAuthenticated } from "../session.server";
 import { Panel } from "../shell";
-import { maxWeight, readWeights, softGoals } from "../soft-goals";
+import { maxWeight, readWeights, softGoals, weightHint } from "../soft-goals";
 
 type Args = { request: Request; params: { leagueId?: string } };
 
@@ -202,7 +202,7 @@ export default function LeaguePage() {
             <fieldset disabled={league.past} key={JSON.stringify(league.weights)}>
               <legend>
                 <Text size="2" color="gray">
-                  Where Generate's sliders start, 0 to {maxWeight} (0 ignores a goal)
+                  Where Generate's sliders start, 0 to {maxWeight}. {weightHint}
                 </Text>
               </legend>
               <Grid columns="1fr 5rem" gapX="3" gapY="2" align="center" mt="2">

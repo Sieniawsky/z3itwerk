@@ -888,7 +888,7 @@ describe("generating a schedule", () => {
     render(<Stub initialEntries={[`/leagues/${leagueId}/generate`]} />);
     const rematches = await screen.findByRole("slider", { name: /Rematches/ });
     expect(screen.getAllByRole("slider").map((slider) => (slider as HTMLInputElement).value)).toEqual(
-      ["5", "5", "5", "8", "5", "5", "5"],
+      ["5", "5", "5", "5", "8", "5", "5"],
     );
 
     fireEvent.change(rematches, { target: { value: "7" } });
