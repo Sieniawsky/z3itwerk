@@ -30,6 +30,8 @@ export type Run = RunSummary & {
 const seed = 1;
 const defaultTimeLimitSeconds = 60;
 const maxTimeLimitSeconds = 600;
+/** The last three Weeks of every League are Playoff weeks, which playoff runs schedule. */
+const playoffWeeks = 3;
 /** Longer than the run worker's Lambda timeout: a run still running after this has died. */
 const staleAfter = "15 minutes";
 
@@ -55,7 +57,7 @@ export function parseRunForm(form: FormData, league: League, defaultTargetWeek: 
     return /^\d+$/.test(value) && Number(value) > 0 ? Number(value) : null;
   };
   const targetWeek = whole("targetWeek", defaultTargetWeek);
-  const regularWeeks = league.seasonLength - 3;
+  const regularWeeks = league.seasonLength - playoffWeeks;
   if (targetWeek === null || targetWeek > league.seasonLength) {
     return { error: `The target week must be a week of the season, 1 to ${league.seasonLength}.` };
   }
@@ -144,7 +146,7 @@ export async function executeRun(
   try {
     result = parseSolveResult(await solve(parseSolveProblem(rows[0].problem)));
   } catch (error) {
-    await finishRun(databaseUrl, runId, "failed", (error as Error).message);
+    await failRun(databaseUrl, runId, (error as Error).message);
     return;
   }
   await poolFor(databaseUrl).query(
@@ -153,10 +155,10 @@ export async function executeRun(
   );
 }
 
-export async function finishRun(databaseUrl: string, runId: string, status: "failed", error: string) {
+export async function failRun(databaseUrl: string, runId: string, error: string) {
   await poolFor(databaseUrl).query(
-    "UPDATE runs SET status = $2, error = $3, finished_at = now() WHERE id = $1 AND status = 'running'",
-    [runId, status, error],
+    "UPDATE runs SET status = 'failed', error = $2, finished_at = now() WHERE id = $1 AND status = 'running'",
+    [runId, error],
   );
 }
 

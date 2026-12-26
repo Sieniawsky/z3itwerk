@@ -46,7 +46,7 @@ export default function ReviewPage() {
           Sync snapshot {run.snapshotId}, schema version {run.schemaVersion}
         </dd>
       </dl>
-      {run.status === "running" ? <p role="status">Generating…</p> : null}
+      {run.status === "running" ? <p role="status">Running…</p> : null}
       {run.status === "failed" ? <p role="alert">The run failed. {run.error}</p> : null}
       {result && "rules" in result ? (
         <div role="alert">

@@ -508,6 +508,25 @@ describe("several leagues", () => {
       `/leagues/${east}/fairness`,
     );
   });
+
+  it("switches from Generate to a past league's dashboard, since past leagues have no Generate", async () => {
+    const west = await newLeague();
+    const east = await newLeague({ tucUrl: eastUrl, past: "on" });
+    const shown = await layoutOf(west);
+
+    const Stub = createRoutesStub([
+      {
+        path: "/leagues/:leagueId",
+        Component: LeagueLayout,
+        loader: () => shown,
+        children: [{ path: "generate", Component: () => <h1>Generate</h1> }],
+      },
+    ]);
+    render(<Stub initialEntries={[`/leagues/${west}/generate`]} />);
+    const nav = await screen.findByRole("navigation", { name: "Leagues" });
+    expect(within(nav).getByRole("link", { name: eastUrl })).toHaveAttribute("href", `/leagues/${east}`);
+    expect(within(nav).getByRole("link", { name: leagueUrl })).toHaveAttribute("href", `/leagues/${west}/generate`);
+  });
 });
 
 /** A valid-looking schedule: teams paired in order across the problem's slots. */
@@ -712,9 +731,14 @@ describe("past leagues", () => {
     expect(screen.queryByRole("button", { name: "Generate" })).not.toBeInTheDocument();
   });
 
-  it("can be added as past and still synced and viewed", async () => {
+  it("can be added as past, then syncs once and is read-only", async () => {
     const leagueId = await newLeague({ past: "on" });
     await syncWith(leagueId, tucLeague());
+    const started: string[] = [];
+    const again = refusal(await requestSync(leagueId, started));
+    expect(again.init?.status).toBe(409);
+    expect(again.data).toEqual({ error: "A past league syncs once and is then read-only." });
+    expect(started).toEqual([]);
 
     const shown = await dashboardOf(leagueId);
     expect(shown.league.past).toBe(true);
@@ -724,5 +748,6 @@ describe("past leagues", () => {
     expect(await screen.findByText(/^Past league: read-only/)).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Generate" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Mark as past" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sync from TUC" })).not.toBeInTheDocument();
   });
 });

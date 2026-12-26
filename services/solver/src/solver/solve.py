@@ -86,7 +86,8 @@ def solve(payload: object) -> dict:
     for dropped in list(conflict):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            break  # what is left still conflicts, though it may not be the smallest set
+            # shortcut: past the budget the report still conflicts but may not be the smallest; widen MINIMIZE_SECONDS if reports run long.
+            break
         rest = [r for r in conflict if r is not dropped]
         model.clear_assumptions()
         model.add_assumptions([literal for _, literal in rest])

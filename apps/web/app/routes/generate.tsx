@@ -3,10 +3,13 @@ import { prepareDatabase } from "../db.server";
 import type { AppDeps } from "../deps.server";
 import { productionDeps } from "../deps.server";
 import { findLeague } from "../leagues.server";
-import { createRun, finishRun, latestSnapshot, listRuns, parseRunForm } from "../runs.server";
+import { createRun, failRun, latestSnapshot, listRuns, parseRunForm } from "../runs.server";
 import { readAuthenticated } from "../session.server";
 
 type Args = { request: Request; params: { leagueId?: string } };
+
+const pastLeague = "Past leagues are read-only: Generate is unavailable.";
+const notSynced = "Sync the league before generating a schedule.";
 
 export async function loader(args: Args, deps?: AppDeps) {
   const resolved = deps ?? (await productionDeps());
@@ -29,16 +32,16 @@ export async function action(args: Args, deps?: AppDeps) {
   await prepareDatabase(resolved.databaseUrl);
   const league = await findLeague(resolved.databaseUrl, args.params.leagueId ?? "");
   if (!league) throw data("League not found", { status: 404 });
-  if (league.past) return data({ error: "Past leagues are read-only: Generate is unavailable." }, { status: 403 });
+  if (league.past) return data({ error: pastLeague }, { status: 403 });
   const snapshot = await latestSnapshot(resolved.databaseUrl, league.id);
-  if (!snapshot) return data({ error: "Sync the league before generating a schedule." }, { status: 400 });
+  if (!snapshot) return data({ error: notSynced }, { status: 400 });
   const settings = parseRunForm(await args.request.formData(), league, snapshot.defaultTargetWeek);
   if ("error" in settings) return data(settings, { status: 400 });
   const runId = await createRun(resolved.databaseUrl, league, snapshot.id, settings);
   try {
     await resolved.startRun(runId);
   } catch (error) {
-    await finishRun(resolved.databaseUrl, runId, "failed", "The run could not be started.");
+    await failRun(resolved.databaseUrl, runId, "The run could not be started.");
     throw error;
   }
   return redirect(`/leagues/${league.id}/runs/${runId}`);
@@ -56,9 +59,9 @@ export default function GeneratePage() {
       </p>
       <h1>Generate</h1>
       {league.past ? (
-        <p>Past leagues are read-only: Generate is unavailable.</p>
+        <p>{pastLeague}</p>
       ) : defaultTargetWeek === null ? (
-        <p>Sync the league before generating a schedule.</p>
+        <p>{notSynced}</p>
       ) : (
         <Form method="post">
           <label>

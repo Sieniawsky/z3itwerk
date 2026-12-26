@@ -70,17 +70,21 @@ export async function sstLinks(
   },
 ): Promise<SstLinks> {
   const { Resource } = await load();
+  // Getters, so each function reads only the links it uses: SST throws for a resource it isn't linked to.
   return {
-    Database: {
-      host: Resource.Database.host,
-      port: Resource.Database.port,
-      username: Resource.Database.username,
-      password: Resource.Database.password,
-      database: Resource.Database.database,
+    get Database() {
+      const { host, port, username, password, database } = Resource.Database;
+      return { host, port, username, password, database };
     },
-    Engine: { name: Resource.Engine.name },
-    SyncWorker: { name: Resource.SyncWorker.name },
-    RunWorker: { name: Resource.RunWorker.name },
+    get Engine() {
+      return { name: Resource.Engine.name };
+    },
+    get SyncWorker() {
+      return { name: Resource.SyncWorker.name };
+    },
+    get RunWorker() {
+      return { name: Resource.RunWorker.name };
+    },
   };
 }
 

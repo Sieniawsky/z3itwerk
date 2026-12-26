@@ -3,7 +3,7 @@ import { readSecret } from "./deps.server";
 import { postgresUrl } from "./pool.server";
 import { runSync } from "./sync.server";
 
-type Linked = {
+export type Linked = {
   Database: { host: string; port: number; username: string; password: string; database: string };
 };
 

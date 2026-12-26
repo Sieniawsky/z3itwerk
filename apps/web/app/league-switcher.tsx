@@ -4,7 +4,7 @@ import type { League } from "./leagues.server";
 /** Lists active and past leagues; switching keeps the current page where the other league has it. */
 export function LeagueSwitcher({ leagues, currentId }: { leagues: League[]; currentId?: string }) {
   const page = useLocation().pathname.split("/")[3];
-  // A Run belongs to one league, so switching from a Review page goes to the other league's dashboard.
+  // A Run belongs to one league and past leagues have no Generate: those switch to the league's dashboard.
   const suffix = page === "fairness" || page === "generate" ? `/${page}` : "";
   const section = (title: string, past: boolean) => {
     const listed = leagues.filter((league) => league.past === past);
@@ -16,7 +16,7 @@ export function LeagueSwitcher({ leagues, currentId }: { leagues: League[]; curr
           {listed.map((league) => (
             <li key={league.id}>
               <Link
-                to={`/leagues/${league.id}${suffix}`}
+                to={`/leagues/${league.id}${league.past && suffix === "/generate" ? "" : suffix}`}
                 aria-current={league.id === currentId ? "page" : undefined}
               >
                 {league.name ?? league.tucUrl}

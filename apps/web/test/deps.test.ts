@@ -14,7 +14,7 @@ type SstResource = {
   RunWorker: { name: string };
 };
 
-function linkedResource(): SstResource {
+function linkedResource(only?: keyof SstResource): SstResource {
   const links: SstResource = {
     Database: {
       host: "db.internal",
@@ -29,8 +29,8 @@ function linkedResource(): SstResource {
   };
   return new Proxy(links, {
     get(target, prop, receiver) {
-      if (prop === "then") {
-        throw new Error('"then" is not linked in your sst.config.ts');
+      if (prop === "then" || (only && prop !== only)) {
+        throw new Error(`"${String(prop)}" is not linked in your sst.config.ts`);
       }
       return Reflect.get(target, prop, receiver);
     },
@@ -44,5 +44,10 @@ describe("SST resource links", () => {
     expect(links.Engine.name).toBe("z3itwerk-dev-Engine");
     expect(links.SyncWorker.name).toBe("z3itwerk-dev-SyncWorker");
     expect(links.RunWorker.name).toBe("z3itwerk-dev-RunWorker");
+  });
+
+  it("reads only the links a function uses, so the run worker needs no link to the sync worker", async () => {
+    const links = await sstLinks(async () => ({ Resource: linkedResource("Engine") }));
+    expect(links.Engine.name).toBe("z3itwerk-dev-Engine");
   });
 });

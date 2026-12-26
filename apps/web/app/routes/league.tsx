@@ -4,6 +4,7 @@ import type { AppDeps } from "../deps.server";
 import { productionDeps } from "../deps.server";
 import { findLeague, markPast } from "../leagues.server";
 import { usePollWhile } from "../poll";
+import { latestSnapshot } from "../runs.server";
 import { beginSync, finishSync, latestSync, snapshots, type SnapshotDiff } from "../sync.server";
 import { readAuthenticated } from "../session.server";
 
@@ -31,6 +32,9 @@ export async function action(args: Args, deps?: AppDeps) {
   if ((await args.request.formData()).get("intent") === "markPast") {
     await markPast(resolved.databaseUrl, league.id);
     return { markedPast: true };
+  }
+  if (league.past && (await latestSnapshot(resolved.databaseUrl, league.id))) {
+    return data({ error: "A past league syncs once and is then read-only." }, { status: 409 });
   }
   const syncId = await beginSync(resolved.databaseUrl, league.id);
   if (!syncId) return data({ error: "A sync is already running for this league." }, { status: 409 });
@@ -112,11 +116,13 @@ export default function LeaguePage() {
       )}
 
       <h2>Sync</h2>
-      <Form method="post">
-        <button type="submit" disabled={running}>
-          Sync from TUC
-        </button>
-      </Form>
+      {league.past && snapshots.length ? null : (
+        <Form method="post">
+          <button type="submit" disabled={running}>
+            Sync from TUC
+          </button>
+        </Form>
+      )}
       {latestSync ? (
         <p role="status">
           {statusText[latestSync.status]}
