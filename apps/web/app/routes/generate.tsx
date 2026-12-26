@@ -16,7 +16,7 @@ import { findLeague } from "../leagues.server";
 import { createRun, failRun, latestSnapshot, listRuns, parseRunForm, playoffWeeks } from "../runs.server";
 import { readAuthenticated } from "../session.server";
 import { Field, Panel } from "../shell";
-import { maxWeight, softGoals } from "../soft-goals";
+import { maxWeight, softGoals, weightHint } from "../soft-goals";
 
 type Args = { request: Request; params: { leagueId?: string } };
 
@@ -128,7 +128,7 @@ export default function GeneratePage() {
               <fieldset className="weights">
                 <legend>
                   <Text size="2" color="gray">
-                    Soft goal weights (0 ignores a goal)
+                    Soft goal emphasis. {weightHint}
                   </Text>
                 </legend>
                 {softGoals.map(([goal, label]) => (
