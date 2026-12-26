@@ -7,8 +7,8 @@ from solver.models import Game, InfeasibilityReport, ScheduleResult, SolveProble
 
 # Explaining a conflict runs after the time limit, so the Engine Lambda's timeout must cover both.
 MINIMIZE_SECONDS = 60
-# Placing games on fields is a tiny model, solved after the main one.
-FIELDS_SECONDS = 5
+# Follow-up models that propagate almost instantly: scoring a fixed plan, placing games on fields.
+SMALL_SOLVE_SECONDS = 5
 
 # The cost of one unit of each Soft goal's metric at weight 1. Equal weights roughly follow the PRD's priority order.
 UNIT = {
@@ -65,8 +65,8 @@ class Plan:
                 elevens = counts[i] + sum(self.games_of(i, h, timeslots[-1:]) for h in range(k + 1))
                 model.add_linear_constraint(elevens, low, high).only_enforce_if(balance)
 
-    def games_of(self, i: int, h: int, slot_times) -> cp_model.LinearExpr:
-        return sum(var for t in slot_times for var in self.of_team[i, h, t])
+    def games_of(self, i: int, h: int, at_timeslots) -> cp_model.LinearExpr:
+        return sum(var for t in at_timeslots for var in self.of_team[i, h, t])
 
 
 def solve(payload: object) -> dict:
@@ -97,10 +97,26 @@ def solve(payload: object) -> dict:
     gap = {(i, j): abs(teams[i]["rating"] - teams[j]["rating"]) for i, j in pairs}
     # The Rating window is enforced by leaving out the pairs outside it, which keeps the model small and fast.
     plan = Plan(cp_model.CpModel(), problem, counts, horizon, [p for p in pairs if gap[p] <= window], lambda _: [])
-    terms = soft_goals(plan, problem, gap)
-    plan.model.minimize(sum(terms.values()))
-    solver = solver_for(problem["settings"])
+    # First any valid plan, then optimize from it: on one worker the optimizing model alone can take 15s to find a
+    # first schedule, while the Hard rules alone take about a second.
+    settings = problem["settings"]
+    deadline = time.monotonic() + settings["timeLimitSeconds"]
+    solver = solver_for(settings)
     status = solver.solve(plan.model)
+    if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        first = {var: solver.value(var) for var in plan.x.values()}
+        for var, value in first.items():
+            plan.model.add_hint(var, value)
+        terms = soft_goals(plan, problem, gap)
+        plan.model.minimize(sum(terms.values()))
+        solver = solver_for({**settings, "timeLimitSeconds": max(1.0, deadline - time.monotonic())})
+        status = solver.solve(plan.model)
+        if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+            # The hint covers only the pairings, so the solver may not finish it in time: score the first plan instead.
+            for var, value in first.items():
+                plan.model.add(var == value)
+            solver = solver_for({**settings, "timeLimitSeconds": SMALL_SOLVE_SECONDS})
+            status = solver.solve(plan.model)
     if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         playing = {t: [p for p in plan.pairs if solver.value(plan.x[p, 0, t])] for t in timeslots}
         field_weight = problem["weights"]["fieldBalance"] * UNIT["fieldBalance"]
@@ -114,8 +130,8 @@ def solve(payload: object) -> dict:
     return InfeasibilityReport(schemaVersion="2", rules=conflicting_rules(problem, counts, horizon, pairs, gap)).model_dump()
 
 
-def history_count(history: list[dict], name: str, slot_times) -> int:
-    return sum(name in game["teams"] for game in history if game["timeslot"] in slot_times)
+def history_count(history: list[dict], name: str, at_timeslots) -> int:
+    return sum(name in game["teams"] for game in history if game["timeslot"] in at_timeslots)
 
 
 def soft_goals(plan: Plan, problem: dict, gap: dict) -> dict:
@@ -136,10 +152,10 @@ def soft_goals(plan: Plan, problem: dict, gap: dict) -> dict:
             model.add(value >= least)
         return most - least
 
-    def balance(slot_times) -> cp_model.LinearExpr:
-        so_far = [history_count(history, name, slot_times) for name in names]
+    def balance(at_timeslots) -> cp_model.LinearExpr:
+        so_far = [history_count(history, name, at_timeslots) for name in names]
         return sum(
-            spread([so_far[i] + sum(plan.games_of(i, h, slot_times) for h in range(k + 1)) for i in range(len(teams))])
+            spread([so_far[i] + sum(plan.games_of(i, h, at_timeslots) for h in range(k + 1)) for i in range(len(teams))])
             for k in weeks
         )
 
@@ -165,13 +181,13 @@ def soft_goals(plan: Plan, problem: dict, gap: dict) -> dict:
     if cost["consecutiveLateOrEarly"]:
         previous = {name: game["timeslot"] for game in history if game["week"] == week - 1 for name in game["teams"]}
         repeats = []
-        for slot_times in (late, early) if early else (late,):
+        for at_timeslots in (late, early) if early else (late,):
             for i, name in enumerate(names):
-                if previous.get(name) in slot_times:
-                    repeats.append(plan.games_of(i, 0, slot_times))
+                if previous.get(name) in at_timeslots:
+                    repeats.append(plan.games_of(i, 0, at_timeslots))
                 for h in weeks[1:]:
                     both = model.new_bool_var("")
-                    model.add(both >= plan.games_of(i, h - 1, slot_times) + plan.games_of(i, h, slot_times) - 1)
+                    model.add(both >= plan.games_of(i, h - 1, at_timeslots) + plan.games_of(i, h, at_timeslots) - 1)
                     repeats.append(both)
         terms["consecutiveLateOrEarly"] = cost["consecutiveLateOrEarly"] * sum(repeats)
     return terms
@@ -240,7 +256,7 @@ def assign_fields(playing: dict, names: list[str], fields: list[str], history: l
             model.add(count >= least)
         spreads.append(most - least)
     model.minimize(cost * sum(spreads))
-    solver = solver_for({**settings, "timeLimitSeconds": FIELDS_SECONDS})
+    solver = solver_for({**settings, "timeLimitSeconds": SMALL_SOLVE_SECONDS})
     if solver.solve(model) not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         raise TimeoutError("No field assignment found within the time limit.")
     order = list(playing)

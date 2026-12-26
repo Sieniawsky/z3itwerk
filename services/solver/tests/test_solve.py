@@ -70,14 +70,14 @@ def assert_hard_rules(problem: dict, result: dict) -> None:
     assert max(counts.values()) - min(counts.values()) <= 1, "11pm balance"
 
 
-def play_season(ratings: list[int], window: int, weeks: int, lookahead: bool = True) -> tuple[list[dict], int | None]:
+def play_season(ratings: list[int], window: int, weeks: int, rolling_horizon: bool = True) -> tuple[list[dict], int | None]:
     """Schedules a season week by week; returns its games and the first week with no valid schedule, if any.
 
-    Without lookahead every solve is told its Target week ends the Regular season, so it plans that week alone.
+    Without the Rolling horizon every solve is told its Target week ends the Regular season, so it plans that week alone.
     """
     history: list[dict] = []
     for week in range(1, weeks + 1):
-        problem = league(ratings, window, history, week, weeks if lookahead else week)
+        problem = league(ratings, window, history, week, weeks if rolling_horizon else week)
         started = time.monotonic()
         result = solve(problem)
         assert time.monotonic() - started < SETTINGS["timeLimitSeconds"] + 5, "the solve keeps to its time limit"
@@ -113,10 +113,10 @@ def test_the_rolling_horizon_keeps_every_week_of_a_widely_spread_season_feasible
     counts = eleven_pm_counts(league(ratings, window), history)
     assert sorted(Counter(counts.values()).items()) == [(2, 24), (3, 6)], "exactly six teams get a third 11pm game"
     # The greedy control dead-ended at week 5 for every seed tried (50-70 point windows).
-    greedy, greedy_dead_end = play_season(ratings, window, 11, lookahead=False)
+    greedy, greedy_dead_end = play_season(ratings, window, 11, rolling_horizon=False)
     assert greedy_dead_end is not None or late_spread(league(ratings, window), greedy) > late_spread(
         league(ratings, window), history
-    ), "without lookahead the same season dead-ends or ends with worse late-slot balance"
+    ), "without the Rolling horizon the same season dead-ends or ends with worse late-slot balance"
 
 
 @pytest.mark.parametrize(("regular_weeks", "planned_week_5"), [(4, False), (10, True)])
@@ -278,11 +278,14 @@ METRICS = {
 
 @pytest.mark.parametrize("goal", METRICS)
 def test_raising_a_soft_goals_weight_improves_its_metric(goal):
-    # The other goals are off, so each goal is measured alone; at equal weights the higher priorities win ties.
+    # The other goals are off, so each goal is measured alone. Rematches need a rival: with nothing else on, the first
+    # schedule found may avoid them anyway, while Rating difference pulls towards last week's opponents.
     # Single thread makes both schedules reproducible.
+    rival = {"rematches": {"ratingDifference": 5}}.get(goal, {})
+
     def scheduled(weight: int) -> tuple[dict, list[dict]]:
         problem = league([1500 + 10 * i for i in range(30)], 100, four_played_weeks(), week=5)
-        problem["weights"] = {**{other: 0 for other in WEIGHTS}, goal: weight}
+        problem["weights"] = {**{other: 0 for other in WEIGHTS}, **rival, goal: weight}
         problem["settings"] = {**SETTINGS, "singleThread": True}
         result = solve(problem)
         assert_hard_rules(problem, result)
