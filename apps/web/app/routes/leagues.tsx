@@ -1,8 +1,9 @@
-import { Form, Link, data, redirect, useActionData, useLoaderData } from "react-router";
+import { Form, data, redirect, useActionData, useLoaderData } from "react-router";
 import { prepareDatabase } from "../db.server";
 import type { AppDeps } from "../deps.server";
 import { productionDeps } from "../deps.server";
 import { leagueDefaults } from "../league-defaults";
+import { LeagueSwitcher } from "../league-switcher";
 import { addLeague, listLeagues, parseLeagueForm } from "../leagues.server";
 import { readAuthenticated } from "../session.server";
 
@@ -30,13 +31,7 @@ export default function LeaguesPage() {
   return (
     <main>
       <h1>Leagues</h1>
-      <ul>
-        {leagues.map((league) => (
-          <li key={league.id}>
-            <Link to={`/leagues/${league.id}`}>{league.tucUrl}</Link>
-          </li>
-        ))}
-      </ul>
+      <LeagueSwitcher leagues={leagues} />
       <h2>Add a league</h2>
       <Form method="post">
         <label>
@@ -66,6 +61,10 @@ export default function LeaguesPage() {
         <label>
           Default rating window
           <input type="number" name="ratingWindow" min={1} defaultValue={leagueDefaults.ratingWindow} />
+        </label>
+        <label>
+          <input type="checkbox" name="past" />
+          Past league (completed: view only, never scheduled)
         </label>
         <button type="submit">Add league</button>
       </Form>

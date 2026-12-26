@@ -1,9 +1,14 @@
 import { type RouteConfig, index, route } from "@react-router/dev/routes";
 
 export default [
-  index("routes/schedule.tsx"),
+  index("routes/home.tsx"),
   route("login", "routes/login.tsx"),
   route("leagues", "routes/leagues.tsx"),
-  route("leagues/:leagueId", "routes/league.tsx"),
-  route("leagues/:leagueId/fairness", "routes/fairness.tsx"),
+  // Every page under a league is scoped to it, with the league switcher above.
+  route("leagues/:leagueId", "routes/league-layout.tsx", [
+    index("routes/league.tsx"),
+    route("fairness", "routes/fairness.tsx"),
+    route("generate", "routes/generate.tsx"),
+    route("runs/:runId", "routes/review.tsx"),
+  ]),
 ] satisfies RouteConfig;

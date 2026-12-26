@@ -1,36 +1,126 @@
 {
   "schemaVersion": "1",
   "teams": [
-    "Team 1",
-    "Team 2",
-    "Team 3",
-    "Team 4",
-    "Team 5",
-    "Team 6",
-    "Team 7",
-    "Team 8",
-    "Team 9",
-    "Team 10",
-    "Team 11",
-    "Team 12",
-    "Team 13",
-    "Team 14",
-    "Team 15",
-    "Team 16",
-    "Team 17",
-    "Team 18",
-    "Team 19",
-    "Team 20",
-    "Team 21",
-    "Team 22",
-    "Team 23",
-    "Team 24",
-    "Team 25",
-    "Team 26",
-    "Team 27",
-    "Team 28",
-    "Team 29",
-    "Team 30"
+    {
+      "name": "Team 1",
+      "rating": 1400
+    },
+    {
+      "name": "Team 2",
+      "rating": 1410
+    },
+    {
+      "name": "Team 3",
+      "rating": 1420
+    },
+    {
+      "name": "Team 4",
+      "rating": 1430
+    },
+    {
+      "name": "Team 5",
+      "rating": 1440
+    },
+    {
+      "name": "Team 6",
+      "rating": 1450
+    },
+    {
+      "name": "Team 7",
+      "rating": 1460
+    },
+    {
+      "name": "Team 8",
+      "rating": 1470
+    },
+    {
+      "name": "Team 9",
+      "rating": 1480
+    },
+    {
+      "name": "Team 10",
+      "rating": 1490
+    },
+    {
+      "name": "Team 11",
+      "rating": 1500
+    },
+    {
+      "name": "Team 12",
+      "rating": 1510
+    },
+    {
+      "name": "Team 13",
+      "rating": 1520
+    },
+    {
+      "name": "Team 14",
+      "rating": 1530
+    },
+    {
+      "name": "Team 15",
+      "rating": 1540
+    },
+    {
+      "name": "Team 16",
+      "rating": 1550
+    },
+    {
+      "name": "Team 17",
+      "rating": 1560
+    },
+    {
+      "name": "Team 18",
+      "rating": 1570
+    },
+    {
+      "name": "Team 19",
+      "rating": 1580
+    },
+    {
+      "name": "Team 20",
+      "rating": 1590
+    },
+    {
+      "name": "Team 21",
+      "rating": 1600
+    },
+    {
+      "name": "Team 22",
+      "rating": 1610
+    },
+    {
+      "name": "Team 23",
+      "rating": 1620
+    },
+    {
+      "name": "Team 24",
+      "rating": 1630
+    },
+    {
+      "name": "Team 25",
+      "rating": 1640
+    },
+    {
+      "name": "Team 26",
+      "rating": 1650
+    },
+    {
+      "name": "Team 27",
+      "rating": 1660
+    },
+    {
+      "name": "Team 28",
+      "rating": 1670
+    },
+    {
+      "name": "Team 29",
+      "rating": 1680
+    },
+    {
+      "name": "Team 30",
+      "rating": 1690
+    }
   ],
   "fields": [
     "Field 1",
@@ -43,5 +133,12 @@
     "9pm",
     "10pm",
     "11pm"
-  ]
+  ],
+  "history": [],
+  "ratingWindow": 1000,
+  "settings": {
+    "timeLimitSeconds": 60,
+    "seed": 1,
+    "singleThread": false
+  }
 }

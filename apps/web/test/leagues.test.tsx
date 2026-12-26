@@ -1,7 +1,8 @@
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
+import type { SolveProblem, SolveResult } from "@z3itwerk/schema";
 import { LoginRequired, type SyncedLeague } from "@z3itwerk/scraper";
 import { createRoutesStub } from "react-router";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { prepareDatabase } from "../app/db.server";
 import type { AppDeps } from "../app/deps.server";
 import { hashPassword } from "../app/password.server";
@@ -11,6 +12,10 @@ import { loader as fairnessLoader } from "../app/routes/fairness";
 import LeaguePage, { action as startSync, loader as dashboard } from "../app/routes/league";
 import { action as login } from "../app/routes/login";
 import { action as addLeague, loader as leagues } from "../app/routes/leagues";
+import LeagueLayout, { loader as layout } from "../app/routes/league-layout";
+import GeneratePage, { action as generate, loader as generatePage } from "../app/routes/generate";
+import ReviewPage, { loader as review } from "../app/routes/review";
+import { executeRun } from "../app/runs.server";
 
 const databaseUrl = "postgres://postgres:password@127.0.0.1:5432/z3itwerk";
 const sessionSecret = "test-session-secret-not-for-production";
@@ -25,10 +30,8 @@ function deps(overrides: Partial<AppDeps> = {}): AppDeps {
     databaseUrl,
     passwordHash,
     sessionSecret,
-    solve: async () => {
-      throw new Error("not used");
-    },
     startSync: async () => undefined,
+    startRun: async () => undefined,
     ...overrides,
   };
 }
@@ -55,6 +58,8 @@ beforeAll(async () => {
   cookie = signedIn.headers.get("Set-Cookie")?.split(";")[0] ?? "";
   await prepareDatabase(databaseUrl);
 });
+
+afterEach(cleanup);
 
 beforeEach(async () => {
   // TRUNCATE skips the triggers that keep sync snapshots unchangeable.
@@ -159,9 +164,9 @@ function tucLeague(ratingShift = 0): SyncedLeague {
   return { name: "2026 Fall Indoor Monday West", teams, games };
 }
 
-async function newLeague(): Promise<string> {
+async function newLeague(fields: Record<string, string> = {}): Promise<string> {
   const response = await addLeague(
-    { request: form("http://localhost/leagues", { tucUrl: leagueUrl, seasonLength: "10" }) },
+    { request: form("http://localhost/leagues", { tucUrl: leagueUrl, seasonLength: "10", ...fields }) },
     deps(),
   );
   if (!(response instanceof Response)) throw new Error("expected a redirect");
@@ -429,5 +434,295 @@ describe("the Fairness page", () => {
         { week: 2, rating: 1540 },
       ],
     });
+  });
+});
+
+const eastUrl = "https://www.tuc.org/zuluru/leagues/view?league=933";
+
+function eastLeague(): SyncedLeague {
+  const league = tucLeague(-200);
+  league.name = "2026 Fall Indoor Tuesday East";
+  league.teams = league.teams.map((team) => ({ ...team, tucId: team.tucId + 1000, name: `East ${team.name}` }));
+  league.games = league.games
+    .filter((game) => game.week === 1)
+    .map((game) => ({ ...game, tucId: game.tucId + 1000, homeTeamId: game.homeTeamId + 1000, awayTeamId: game.awayTeamId + 1000 }));
+  return league;
+}
+
+async function layoutOf(leagueId: string) {
+  const shown = await layout({ request: get(`http://localhost/leagues/${leagueId}`) }, deps());
+  if (shown instanceof Response) throw new Error("expected the league switcher");
+  return shown;
+}
+
+describe("several leagues", () => {
+  it("syncs and shows two active leagues independently", async () => {
+    const west = await newLeague();
+    const east = await newLeague({ tucUrl: eastUrl });
+    await syncWith(west, tucLeague());
+    await syncWith(east, eastLeague());
+
+    expect(await dashboardOf(west)).toMatchObject({
+      snapshots: [{ leagueName: "2026 Fall Indoor Monday West", gameCount: 30 }],
+    });
+    expect(await dashboardOf(east)).toMatchObject({
+      snapshots: [{ leagueName: "2026 Fall Indoor Tuesday East", gameCount: 15 }],
+    });
+    const fairness = await fairnessLoader(
+      { request: get(`http://localhost/leagues/${east}/fairness`), params: { leagueId: east } },
+      deps(),
+    );
+    if (fairness instanceof Response) throw new Error("expected the fairness page");
+    expect(fairness.teams.every((team) => team.name.startsWith("East "))).toBe(true);
+  });
+
+  it("lists active and past leagues in the switcher, keeping the current page", async () => {
+    const west = await newLeague();
+    const east = await newLeague({ tucUrl: eastUrl, past: "on" });
+    await syncWith(west, tucLeague());
+    await syncWith(east, eastLeague());
+    const shown = await layoutOf(west);
+    expect(shown.leagues).toEqual([
+      expect.objectContaining({ id: west, name: "2026 Fall Indoor Monday West", past: false }),
+      expect.objectContaining({ id: east, name: "2026 Fall Indoor Tuesday East", past: true }),
+    ]);
+
+    const Stub = createRoutesStub([
+      {
+        path: "/leagues/:leagueId",
+        Component: LeagueLayout,
+        loader: () => shown,
+        children: [{ path: "fairness", Component: () => <h1>Fairness</h1> }],
+      },
+    ]);
+    render(<Stub initialEntries={[`/leagues/${west}/fairness`]} />);
+    const nav = await screen.findByRole("navigation", { name: "Leagues" });
+    expect(within(nav).getByRole("heading", { name: "Active leagues" })).toBeInTheDocument();
+    expect(within(nav).getByRole("link", { name: "2026 Fall Indoor Monday West" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(within(nav).getByRole("heading", { name: "Past leagues" })).toBeInTheDocument();
+    expect(within(nav).getByRole("link", { name: "2026 Fall Indoor Tuesday East" })).toHaveAttribute(
+      "href",
+      `/leagues/${east}/fairness`,
+    );
+  });
+});
+
+/** A valid-looking schedule: teams paired in order across the problem's slots. */
+function pairInOrder(problem: SolveProblem): SolveResult {
+  const slots = problem.timeslots.flatMap((timeslot) => problem.fields.map((field) => ({ field, timeslot })));
+  const games = slots.map((slot, index) => ({
+    ...slot,
+    teams: [problem.teams[2 * index]!.name, problem.teams[2 * index + 1]!.name] as [string, string],
+  }));
+  return { schemaVersion: "1", games: games as [(typeof games)[number], ...typeof games] };
+}
+
+async function requestRun(leagueId: string, fields: Record<string, string> = {}, started: string[] = []) {
+  return generate(
+    { request: form(`http://localhost/leagues/${leagueId}/generate`, fields), params: { leagueId } },
+    deps({ startRun: async (id) => void started.push(id) }),
+  );
+}
+
+async function startedRun(leagueId: string, fields: Record<string, string> = {}): Promise<string> {
+  const started: string[] = [];
+  const response = await requestRun(leagueId, fields, started);
+  if (!(response instanceof Response)) throw new Error(`expected a redirect: ${JSON.stringify(response)}`);
+  expect(started).toHaveLength(1);
+  expect(response.headers.get("Location")).toBe(`/leagues/${leagueId}/runs/${started[0]}`);
+  return started[0]!;
+}
+
+async function runOf(leagueId: string, runId: string) {
+  const shown = await review(
+    { request: get(`http://localhost/leagues/${leagueId}/runs/${runId}`), params: { leagueId, runId } },
+    deps(),
+  );
+  if (shown instanceof Response) throw new Error("expected the review page");
+  return shown;
+}
+
+function refusal(response: unknown) {
+  if (response instanceof Response || !response || typeof response !== "object" || !("init" in response)) {
+    throw new Error("expected a refusal");
+  }
+  return response as { init: { status: number } | null; data: unknown };
+}
+
+describe("generating a schedule", () => {
+  it("targets the week after the last one in TUC, counting unplayed games as history", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    const page = await generatePage(
+      { request: get(`http://localhost/leagues/${leagueId}/generate`), params: { leagueId } },
+      deps(),
+    );
+    if (page instanceof Response) throw new Error("expected the generate page");
+    expect(page.defaultTargetWeek).toBe(3);
+
+    const runId = await startedRun(leagueId);
+
+    const { run } = await runOf(leagueId, runId);
+    expect(run).toMatchObject({ status: "running", targetWeek: 3, schemaVersion: "1" });
+    // Week 2 is entered in TUC but not played: it still counts.
+    expect(run.problem.history).toHaveLength(30);
+    expect(run.problem.history[0]).toEqual({
+      week: 1,
+      field: "LAM A",
+      timeslot: "19:00",
+      teams: ["Team 1", "Team 2"],
+    });
+    expect(run.problem).toMatchObject({
+      fields: ["LAM A", "LAM B", "LAM C"],
+      timeslots: ["19:00", "20:00", "21:00", "22:00", "23:00"],
+      ratingWindow: 150,
+      settings: { timeLimitSeconds: 60, seed: 1, singleThread: false },
+    });
+  });
+
+  it("stores an overridden target week, rating window, timeout and the single-thread flag", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+
+    const runId = await startedRun(leagueId, {
+      targetWeek: "2",
+      ratingWindow: "200",
+      timeLimitSeconds: "600",
+      singleThread: "on",
+    });
+
+    const { run } = await runOf(leagueId, runId);
+    expect(run.targetWeek).toBe(2);
+    expect(run.problem.history.map((game) => game.week)).toEqual(Array(15).fill(1));
+    expect(run.problem.ratingWindow).toBe(200);
+    expect(run.problem.settings).toEqual({ timeLimitSeconds: 600, seed: 1, singleThread: true });
+  });
+
+  it("builds the problem from the latest sync snapshot only, never from stored schedules", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    const earlier = await startedRun(leagueId);
+    await executeRun(databaseUrl, earlier, async (problem) => pairInOrder(problem));
+    await syncWith(leagueId, tucLeague(40));
+
+    const runId = await startedRun(leagueId);
+
+    const { run } = await runOf(leagueId, runId);
+    const [latest] = (await dashboardOf(leagueId)).snapshots;
+    expect(run.snapshotId).toBe(latest!.id);
+    expect(run.problem.teams[0]).toEqual({ name: "Team 1", rating: 1540 });
+    // The earlier run's week 3 schedule is not history: only TUC's weeks 1 and 2 are.
+    expect(new Set(run.problem.history.map((game) => game.week))).toEqual(new Set([1, 2]));
+  });
+
+  it("shows the run's 15 games as a field by timeslot grid", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    const runId = await startedRun(leagueId);
+
+    await executeRun(databaseUrl, runId, async (problem) => pairInOrder(problem));
+
+    const shown = await runOf(leagueId, runId);
+    expect(shown.run.status).toBe("succeeded");
+    const Stub = createRoutesStub([{ path: "/leagues/:leagueId/runs/:runId", Component: ReviewPage, loader: () => shown }]);
+    render(<Stub initialEntries={[`/leagues/${leagueId}/runs/${runId}`]} />);
+    expect(await screen.findByRole("cell", { name: "Team 1 vs Team 10" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "LAM B" })).toBeInTheDocument();
+    expect(screen.getByRole("rowheader", { name: "23:00" })).toBeInTheDocument();
+    expect(screen.getAllByRole("cell")).toHaveLength(15);
+  });
+
+  it("shows the infeasibility report of a run with no valid schedule", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    const runId = await startedRun(leagueId, { ratingWindow: "1" });
+
+    await executeRun(databaseUrl, runId, async () => ({
+      schemaVersion: "1",
+      rules: ["Team 1 plays exactly once", "Rating window of 1"],
+    }));
+
+    const shown = await runOf(leagueId, runId);
+    expect(shown.run.status).toBe("infeasible");
+    const Stub = createRoutesStub([{ path: "/leagues/:leagueId/runs/:runId", Component: ReviewPage, loader: () => shown }]);
+    render(<Stub initialEntries={[`/leagues/${leagueId}/runs/${runId}`]} />);
+    const report = await screen.findByRole("alert");
+    expect(within(report).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Team 1 plays exactly once",
+      "Rating window of 1",
+    ]);
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("records a run whose engine fails", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    const runId = await startedRun(leagueId);
+
+    await executeRun(databaseUrl, runId, async () => {
+      throw new Error("No schedule found within 60 seconds.");
+    });
+
+    expect((await runOf(leagueId, runId)).run).toMatchObject({
+      status: "failed",
+      error: "No schedule found within 60 seconds.",
+    });
+  });
+
+  it("refuses a league that has not been synced, a playoff week and an over-long timeout", async () => {
+    const leagueId = await newLeague();
+    expect(refusal(await requestRun(leagueId)).data).toEqual({ error: "Sync the league before generating a schedule." });
+    await syncWith(leagueId, tucLeague());
+
+    expect(refusal(await requestRun(leagueId, { targetWeek: "8" })).data).toEqual({
+      error: "Week 8 is a playoff week, which Generate does not schedule.",
+    });
+    expect(refusal(await requestRun(leagueId, { timeLimitSeconds: "601" })).data).toEqual({
+      error: "The timeout must be 1 to 600 seconds.",
+    });
+  });
+});
+
+describe("past leagues", () => {
+  it("can be marked as past, after which Generate is hidden and refused", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    await startSync(
+      { request: form(`http://localhost/leagues/${leagueId}`, { intent: "markPast" }), params: { leagueId } },
+      deps(),
+    );
+    expect((await dashboardOf(leagueId)).league.past).toBe(true);
+
+    const started: string[] = [];
+    const response = refusal(await requestRun(leagueId, {}, started));
+    expect(response.init?.status).toBe(403);
+    expect(response.data).toEqual({ error: "Past leagues are read-only: Generate is unavailable." });
+    expect(started).toEqual([]);
+
+    const page = await generatePage(
+      { request: get(`http://localhost/leagues/${leagueId}/generate`), params: { leagueId } },
+      deps(),
+    );
+    const Stub = createRoutesStub([{ path: "/leagues/:leagueId/generate", Component: GeneratePage, loader: () => page }]);
+    render(<Stub initialEntries={[`/leagues/${leagueId}/generate`]} />);
+    expect(await screen.findByText("Past leagues are read-only: Generate is unavailable.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Generate" })).not.toBeInTheDocument();
+  });
+
+  it("can be added as past and still synced and viewed", async () => {
+    const leagueId = await newLeague({ past: "on" });
+    await syncWith(leagueId, tucLeague());
+
+    const shown = await dashboardOf(leagueId);
+    expect(shown.league.past).toBe(true);
+    expect(shown.snapshots).toHaveLength(1);
+    const Stub = createRoutesStub([{ path: "/leagues/:leagueId", Component: LeaguePage, loader: () => shown }]);
+    render(<Stub initialEntries={[`/leagues/${leagueId}`]} />);
+    expect(await screen.findByText(/^Past league: read-only/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Generate" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Mark as past" })).not.toBeInTheDocument();
   });
 });

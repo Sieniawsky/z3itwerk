@@ -11,6 +11,7 @@ type SstResource = {
   };
   Engine: { name: string };
   SyncWorker: { name: string };
+  RunWorker: { name: string };
 };
 
 function linkedResource(): SstResource {
@@ -24,6 +25,7 @@ function linkedResource(): SstResource {
     },
     Engine: { name: "z3itwerk-dev-Engine" },
     SyncWorker: { name: "z3itwerk-dev-SyncWorker" },
+    RunWorker: { name: "z3itwerk-dev-RunWorker" },
   };
   return new Proxy(links, {
     get(target, prop, receiver) {
@@ -41,5 +43,6 @@ describe("SST resource links", () => {
     expect(links.Database.host).toBe("db.internal");
     expect(links.Engine.name).toBe("z3itwerk-dev-Engine");
     expect(links.SyncWorker.name).toBe("z3itwerk-dev-SyncWorker");
+    expect(links.RunWorker.name).toBe("z3itwerk-dev-RunWorker");
   });
 });
