@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { SolveProblem, SolveResult } from "@z3itwerk/schema";
 import { LoginRequired, type SyncedLeague } from "@z3itwerk/scraper";
+import { Theme } from "@radix-ui/themes";
 import { createRoutesStub } from "react-router";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { prepareDatabase } from "../app/db.server";
@@ -629,7 +630,11 @@ describe("several leagues", () => {
         children: [{ path: "fairness", Component: () => <h1>Fairness</h1> }],
       },
     ]);
-    render(<Stub initialEntries={[`/leagues/${west}/fairness`]} />);
+    render(
+      <Theme>
+        <Stub initialEntries={[`/leagues/${west}/fairness`]} />
+      </Theme>,
+    );
     const nav = await screen.findByRole("navigation", { name: "Leagues" });
     expect(within(nav).getByRole("heading", { name: "Active leagues" })).toBeInTheDocument();
     expect(within(nav).getByRole("link", { name: "2026 Fall Indoor Monday West" })).toHaveAttribute(
@@ -656,7 +661,11 @@ describe("several leagues", () => {
         children: [{ path: "generate", Component: () => <h1>Generate</h1> }],
       },
     ]);
-    render(<Stub initialEntries={[`/leagues/${west}/generate`]} />);
+    render(
+      <Theme>
+        <Stub initialEntries={[`/leagues/${west}/generate`]} />
+      </Theme>,
+    );
     const nav = await screen.findByRole("navigation", { name: "Leagues" });
     expect(within(nav).getByRole("link", { name: eastUrl })).toHaveAttribute("href", `/leagues/${east}`);
     expect(within(nav).getByRole("link", { name: leagueUrl })).toHaveAttribute("href", `/leagues/${west}/generate`);
@@ -1082,9 +1091,10 @@ describe("manual constraints", () => {
     expect(await screen.findByRole("combobox", { name: "Kind" })).toHaveValue("lockedMatchup");
     expect(screen.getByRole("combobox", { name: "Team" })).toHaveValue("Team 5");
     expect(screen.getByRole("button", { name: "Save constraint" })).toBeInTheDocument();
-    const listed = screen.getByRole("list", { name: "Manual constraints" });
-    expect(within(listed).getByRole("link", { name: "Edit" })).toHaveAttribute("href", `/leagues/${leagueId}/generate?edit=${saved!.id}`);
-    expect(within(listed).getByRole("button", { name: "Remove" })).toBeInTheDocument();
+    // The edit dialog is open, which hides the page behind it from assistive tech.
+    const listed = screen.getByRole("list", { name: "Manual constraints", hidden: true });
+    expect(within(listed).getByRole("link", { name: "Edit", hidden: true })).toHaveAttribute("href", `/leagues/${leagueId}/generate?edit=${saved!.id}`);
+    expect(within(listed).getByRole("button", { name: "Remove", hidden: true })).toBeInTheDocument();
 
     await saveConstraint(leagueId, { id: saved!.id, type: "backToBack", teamA: "Team 5", teamB: "Team 6", soft: "on", restOfSeason: "on" });
     expect((await generatePageOf(leagueId)).constraints.map((c) => c.description)).toEqual([

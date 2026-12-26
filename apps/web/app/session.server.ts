@@ -27,3 +27,8 @@ export async function commitAuthenticated(secret: string): Promise<string> {
   session.set("authenticated", true);
   return storage.commitSession(session);
 }
+
+export async function destroyAuthenticated(request: Request, secret: string): Promise<string> {
+  const storage = sessionStorage(secret);
+  return storage.destroySession(await storage.getSession(request.headers.get("Cookie")));
+}

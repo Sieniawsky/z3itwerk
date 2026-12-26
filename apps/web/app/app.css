@@ -1,29 +1,583 @@
-body {
-  font-family: system-ui, sans-serif;
-  margin: 2rem;
+/* z3itwerk // CRT. Radix Themes underneath; this file adds the phosphor, the printout and the demo bits. */
+
+.radix-themes {
+  --default-font-family: "IBM Plex Mono", ui-monospace, monospace;
+  --code-font-family: "IBM Plex Mono", ui-monospace, monospace;
+  --heading-font-family: "VT323", "IBM Plex Mono", monospace;
+  --heading-font-size-adjust: 1.35;
+  --heading-letter-spacing: 0.02em;
+  --hot: #ff4fd8;
 }
 
-label,
-button {
+/* ---------- CRT (dark): one background and text tint per phosphor ---------- */
+
+.dark .radix-themes[data-phosphor="amiga"] {
+  --color-background: #0a0820;
+  --hot: #ff4fd8;
+}
+.dark .radix-themes[data-phosphor="green"] {
+  --color-background: #020d05;
+  --gray-12: var(--accent-12);
+  --gray-11: var(--accent-11);
+  --hot: #7dff8a;
+}
+.dark .radix-themes[data-phosphor="amber"] {
+  --color-background: #120a00;
+  --gray-12: var(--accent-12);
+  --gray-11: var(--accent-11);
+  --hot: #ffcc4d;
+}
+.dark .radix-themes[data-phosphor="c64"] {
+  --color-background: #1d1a6b;
+  --gray-12: #b3b1ff;
+  --gray-11: #8f8cf0;
+  --color-panel-solid: #26228a;
+  --hot: #ffffff;
+}
+
+.dark .radix-themes {
+  text-shadow: 0 0 3px color-mix(in srgb, currentColor 40%, transparent);
+}
+
+/* Scanlines and vignette: fixed over everything, never in the way of a click. */
+.dark .radix-themes::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2147483000;
+  background:
+    repeating-linear-gradient(to bottom, transparent 0 2px, rgb(0 0 0 / 0.16) 2px 3px),
+    radial-gradient(ellipse at center, transparent 62%, rgb(0 0 0 / 0.42));
+}
+
+/* ---------- Printout (light): tractor-feed paper with green bars ---------- */
+
+.light .radix-themes {
+  --color-background: #fbfaf2;
+  --hot: var(--accent-11);
+  background-image:
+    radial-gradient(circle at 0.9rem 50%, #d9d6c7 0.32rem, transparent 0.34rem),
+    radial-gradient(circle at calc(100% - 0.9rem) 50%, #d9d6c7 0.32rem, transparent 0.34rem),
+    repeating-linear-gradient(to bottom, transparent 0 2.25rem, rgb(120 180 120 / 0.13) 2.25rem 4.5rem);
+  background-size: 100% 1.5rem, 100% 1.5rem, 100% 100%;
+  background-attachment: local;
+}
+.light .shell {
+  padding-inline: 1.5rem;
+}
+
+/* ---------- Shell ---------- */
+
+.shell {
+  display: grid;
+  grid-template-columns: 16rem minmax(0, 1fr);
+  min-height: 100vh;
+}
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  padding: 1.25rem 1rem;
+  border-right: 1px dashed var(--gray-a6);
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  box-sizing: border-box;
+  overflow-y: auto;
+}
+.logo {
+  font-family: var(--heading-font-family);
+  font-size: 2.4rem;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  text-decoration: none;
+  color: var(--accent-11);
+  background: linear-gradient(90deg, var(--accent-11), var(--hot), var(--accent-11));
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  margin-bottom: 1rem;
+}
+.nav-heading {
+  font-family: var(--heading-font-family);
+  font-size: 1.3rem;
+  font-weight: normal;
+  color: var(--gray-11);
+  margin: 1rem 0 0.25rem;
+  text-transform: uppercase;
+}
+.nav-heading::before {
+  content: "» ";
+  color: var(--hot);
+}
+.league-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: var(--font-size-2);
+}
+.league-list a {
   display: block;
+  padding: 0.25rem 0.5rem;
+  color: var(--gray-12);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.league-list a:hover {
+  background: var(--accent-a3);
+}
+.league-list a[aria-current="page"] {
+  background: var(--accent-9);
+  color: var(--accent-contrast);
+  text-shadow: none;
+}
+.league-list a[aria-current="page"]::before {
+  content: "▶ ";
+}
+
+.shell-main {
+  min-width: 0;
+}
+.topbar {
+  padding: 1.25rem 2rem 0;
+  border-bottom: 1px dashed var(--gray-a6);
+}
+.topbar-title {
+  overflow-wrap: anywhere;
+}
+.menu-button {
+  display: none;
+}
+.content {
+  padding: 1.5rem 2rem 4rem;
+  max-width: 90rem;
+}
+.live {
+  animation: blink 1s steps(1) infinite;
+}
+
+.drawer {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: min(20rem, 85vw);
+  max-height: none;
+  height: 100vh;
+  transform: none;
+}
+
+@media (max-width: 768px) {
+  .shell {
+    grid-template-columns: 1fr;
+  }
+  .sidebar {
+    display: none;
+  }
+  .menu-button {
+    display: inline-flex;
+  }
+  .topbar,
+  .content {
+    padding-inline: 1rem;
+  }
+  .light .shell {
+    padding-inline: 1.25rem;
+  }
+}
+
+/* ---------- Panels: the title sits in the top border, like a demo info box ---------- */
+
+.panel {
+  position: relative;
+  border: 3px double var(--accent-a8);
+  padding: 1.5rem 1rem 1rem;
+  min-width: 0;
+  background: var(--color-panel-translucent);
+}
+.light .panel {
+  background: transparent;
+  border-style: dashed;
+  border-width: 1px;
+}
+.panel-title {
+  position: absolute;
+  top: -0.85em;
+  left: 0.75rem;
+  margin: 0;
+  padding: 0 0.5rem;
+  background: var(--color-background);
+  color: var(--hot);
+  text-transform: uppercase;
+  font-weight: normal;
+}
+.panel-title::before {
+  content: "[ ";
+}
+.panel-title::after {
+  content: " ]";
+}
+.panel-spaced {
+  margin-top: 1.75rem;
+}
+.panel .rt-TableRoot {
+  overflow-x: auto;
+}
+
+/* ---------- Forms ---------- */
+
+fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.field-wide {
+  grid-column: 1 / -1;
+}
+.field-label {
+  color: var(--gray-11);
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.contents {
+  display: contents;
+}
+.select {
+  font: inherit;
+  font-size: var(--font-size-2);
+  height: var(--space-6);
+  padding: 0 0.5rem;
+  color: var(--gray-12);
+  background: var(--color-surface);
+  border: 1px solid var(--gray-a7);
+  border-radius: 0;
+  min-width: 6rem;
+}
+.select:focus-visible {
+  outline: 2px solid var(--accent-8);
+}
+.weights {
+  margin: 1.25rem 0 1rem;
+}
+.weight {
+  display: grid;
+  grid-template-columns: minmax(10rem, 1fr) minmax(6rem, 14rem) 2rem;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.2rem 0;
+}
+.weight input[type="range"] {
+  accent-color: var(--accent-9);
+  width: 100%;
+}
+.meter {
+  font-family: var(--heading-font-family);
+  font-size: 1.4rem;
+  color: var(--hot);
+  text-align: right;
+}
+.go {
+  min-width: 12rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.slots {
   margin-top: 0.75rem;
-  font: inherit;
 }
 
-input {
-  display: block;
-  margin-top: 0.25rem;
-  font: inherit;
-}
+/* ---------- Lists, tables, stamps ---------- */
 
-table {
-  border-collapse: collapse;
-  margin-top: 1.5rem;
+.constraints,
+.runs,
+.explanation {
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
-
-th,
-td {
-  border: 1px solid #ccc;
-  padding: 0.5rem 0.75rem;
+.constraints li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.4rem 0;
+  border-bottom: 1px dotted var(--gray-a6);
+}
+.runs li,
+.explanation li {
+  padding: 0.2rem 0;
+}
+.runs li::before,
+.explanation li::before {
+  content: "> ";
+  color: var(--hot);
+}
+caption {
   text-align: left;
+  font-family: var(--heading-font-family);
+  font-size: 1.25rem;
+  color: var(--gray-11);
+  padding-bottom: 0.25rem;
+}
+.dense td[data-zero],
+.grid-table td:empty::after {
+  color: var(--gray-a8);
+}
+.grid-table td:empty::after {
+  content: "·";
+}
+.current-row {
+  background: var(--accent-a3);
+}
+.sticky thead th {
+  position: sticky;
+  top: 0;
+  background: var(--color-background);
+  z-index: 1;
+}
+.break {
+  overflow-wrap: anywhere;
+}
+
+.stamp {
+  font-family: var(--heading-font-family);
+  font-size: 1.6rem;
+  padding: 0 0.6rem;
+  border: 3px solid currentColor;
+  transform: rotate(-4deg);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.stamp-succeeded {
+  color: var(--green-11);
+}
+.stamp-running {
+  color: var(--hot);
+  animation: blink 1s steps(1) infinite;
+}
+.stamp-infeasible,
+.stamp-failed {
+  color: var(--red-11);
+}
+
+.spark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.spark polyline {
+  fill: none;
+  stroke: var(--accent-11);
+  stroke-width: 1.5;
+}
+.spark circle {
+  fill: var(--hot);
+}
+.spark .meter {
+  font-size: 1.1rem;
+}
+
+.cursor::after {
+  content: "█";
+  margin-left: 0.25em;
+  color: var(--accent-11);
+  animation: blink 1s steps(1) infinite;
+}
+.blink {
+  animation: blink 1.2s steps(1) infinite;
+}
+
+/* ---------- Login and errors ---------- */
+
+.login,
+.guru {
+  min-height: 100vh;
+}
+.login-box {
+  width: min(24rem, 100%);
+}
+.login-logo {
+  text-align: center;
+  font-size: 3.5rem;
+  margin: 0.5rem 0 1.5rem;
+}
+.guru-box {
+  border: 4px solid var(--red-9);
+  padding: 1rem 2rem;
+  max-width: 40rem;
+  text-align: center;
+  animation: guru 1s steps(1) infinite;
+}
+
+/* ---------- While busy: progress bar, a blinking pressed button, then the cracktro ---------- */
+
+.busy-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 4px;
+  z-index: 2147483001;
+  background: repeating-linear-gradient(90deg, var(--accent-9) 0 1rem, var(--hot) 1rem 2rem);
+  background-size: 4rem 100%;
+  animation: march 0.6s linear infinite;
+}
+html:has(.busy-bar) {
+  cursor: progress;
+}
+[data-pending] {
+  animation: blink 0.5s steps(1) infinite;
+}
+[data-pending]::after {
+  content: " ▮";
+}
+
+.cracktro {
+  position: fixed;
+  inset: 0;
+  z-index: 2147482000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  background: #000;
+  color: #fff;
+  overflow: hidden;
+  animation: fade-in 0.3s ease-out;
+  font-family: var(--heading-font-family);
+}
+.cracktro > * {
+  position: relative;
+  z-index: 1;
+}
+.copper {
+  position: absolute !important;
+  inset: 0;
+  z-index: 0 !important;
+}
+.copper span {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 45%;
+  height: 2.5rem;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    hsl(calc(var(--bar) * 60 + 180) 100% 35%),
+    hsl(calc(var(--bar) * 60 + 180) 100% 75%),
+    hsl(calc(var(--bar) * 60 + 180) 100% 35%),
+    transparent
+  );
+  opacity: 0.8;
+  animation: copper 3s ease-in-out infinite alternate;
+  animation-delay: calc(var(--bar) * -0.35s);
+}
+.cracktro-logo {
+  font-size: clamp(3rem, 12vw, 8rem);
+  line-height: 1;
+  margin: 0;
+  letter-spacing: 0.1em;
+  background: linear-gradient(to bottom, #fff 0 45%, #6cf 50%, #f4d 100%);
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(4px 4px 0 #000);
+}
+.cracktro-status {
+  font-size: 1.6rem;
+  margin: 0;
+  padding: 0 1rem;
+  text-align: center;
+  text-shadow: 2px 2px 0 #000;
+}
+.cracktro-clock {
+  font-size: 1.2rem;
+  margin: 0;
+  color: #6cf;
+}
+.cracktro .rt-Button {
+  color: #fff;
+  box-shadow: inset 0 0 0 1px #fff;
+}
+.scroller {
+  position: absolute !important;
+  bottom: 12%;
+  left: 0;
+  right: 0;
+  height: 4rem;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 2.6rem;
+}
+.scroller-track {
+  display: inline-block;
+  padding-left: 100%;
+  animation: scroll 40s linear infinite;
+}
+.scroller-track span {
+  display: inline-block;
+  color: hsl(calc(var(--char) * 9) 100% 70%);
+  animation: sine 1.6s ease-in-out infinite alternate;
+  animation-delay: calc(var(--char) * -0.08s);
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+@keyframes guru {
+  50% {
+    border-color: transparent;
+  }
+}
+@keyframes march {
+  to {
+    background-position: 4rem 0;
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes copper {
+  from {
+    transform: translateY(-38vh);
+  }
+  to {
+    transform: translateY(38vh);
+  }
+}
+@keyframes scroll {
+  to {
+    transform: translateX(-100%);
+  }
+}
+@keyframes sine {
+  from {
+    transform: translateY(-0.6rem);
+  }
+  to {
+    transform: translateY(0.6rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+  }
+  .scroller {
+    display: none;
+  }
 }

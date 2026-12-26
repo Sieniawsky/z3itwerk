@@ -1,3 +1,4 @@
+import { Callout, DataList, Flex, Grid, Heading, Table, Text } from "@radix-ui/themes";
 import { Link, data, redirect, useLoaderData } from "react-router";
 import { prepareDatabase } from "../db.server";
 import type { AppDeps } from "../deps.server";
@@ -6,6 +7,7 @@ import { findLeague } from "../leagues.server";
 import { usePollWhile } from "../poll";
 import { findRun, listWeekRuns } from "../runs.server";
 import { readAuthenticated } from "../session.server";
+import { Panel } from "../shell";
 import { softGoals } from "../soft-goals";
 
 type Args = { request: Request; params: { leagueId?: string; runId?: string } };
@@ -40,170 +42,196 @@ export default function ReviewPage() {
   // Schedules stored before schema version 3 have no score or diagnostics.
   const diagnostics = result && "diagnostics" in result ? result.diagnostics : null;
   return (
-    <main>
-      <p>
-        <Link to={`/leagues/${league.id}/generate`}>Generate</Link>
-      </p>
-      <h1>Week {run.targetWeek}</h1>
-      <dl>
-        <dt>Rating window</dt>
-        <dd>{problem.ratingWindow}</dd>
-        <dt>Timeout</dt>
-        <dd>{problem.settings.timeLimitSeconds}s</dd>
-        <dt>Seed</dt>
-        <dd>
-          {problem.settings.seed}
-          {problem.settings.singleThread ? ", single thread" : null}
-        </dd>
-        <dt>Built from</dt>
-        <dd>
-          Sync snapshot {run.snapshotId}, schema version {run.schemaVersion}
-        </dd>
-      </dl>
-      {run.status === "running" ? <p role="status">Running…</p> : null}
-      {run.status === "failed" ? <p role="alert">The run failed. {run.error}</p> : null}
+    <>
+      <Flex align="center" gap="4" mb="4" wrap="wrap">
+        <Heading as="h1" size="8">
+          Week {run.targetWeek}
+        </Heading>
+        <span className={`stamp stamp-${run.status}`}>{statusText[run.status]}</span>
+        <Link to={`/leagues/${league.id}/generate`}>← Generate</Link>
+      </Flex>
+      <DataList.Root orientation={{ initial: "vertical", sm: "horizontal" }} mb="4" size="1">
+        {(
+          [
+            ["Rating window", problem.ratingWindow],
+            ["Timeout", `${problem.settings.timeLimitSeconds}s`],
+            ["Seed", `${problem.settings.seed}${problem.settings.singleThread ? ", single thread" : ""}`],
+            ["Built from", `Sync snapshot ${run.snapshotId}, schema version ${run.schemaVersion}`],
+          ] as const
+        ).map(([label, value]) => (
+          <DataList.Item key={label}>
+            <DataList.Label>{label}</DataList.Label>
+            <DataList.Value>{value}</DataList.Value>
+          </DataList.Item>
+        ))}
+      </DataList.Root>
+      {run.status === "running" ? (
+        <Text as="p" role="status" className="blink" mb="4">
+          Solving… this page refreshes itself.
+        </Text>
+      ) : null}
+      {run.status === "failed" ? (
+        <Callout.Root color="red" role="alert" mb="4">
+          <Callout.Text>The run failed. {run.error}</Callout.Text>
+        </Callout.Root>
+      ) : null}
       {result && "rules" in result ? (
-        <div role="alert">
-          <p>No valid schedule. These rules conflict:</p>
+        <Callout.Root color="red" role="alert" mb="4">
+          <Callout.Text>No valid schedule. These rules conflict:</Callout.Text>
           <ul>
             {result.rules.map((rule) => (
               <li key={rule}>{rule}</li>
             ))}
           </ul>
-        </div>
+        </Callout.Root>
       ) : null}
+
       {games ? (
-        <table>
-          <caption>Field by timeslot</caption>
-          <thead>
-            <tr>
-              <th>Time</th>
-              {problem.fields.map((field) => (
-                <th key={field}>{field}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {problem.timeslots.map((timeslot) => (
-              <tr key={timeslot}>
-                <th scope="row">{timeslot}</th>
-                {problem.fields.map((field) => {
-                  const game = games.find((game) => game.field === field && game.timeslot === timeslot);
-                  return <td key={field}>{game ? `${game.teams[0]} vs ${game.teams[1]}` : ""}</td>;
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : null}
-      <table>
-        <caption>Runs for week {run.targetWeek}</caption>
-        <thead>
-          <tr>
-            <th>Run</th>
-            <th>Status</th>
-            <th>Score</th>
-            {subScores.map(([key, label]) => (
-              <th key={key}>{label}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {weekRuns.map((other) => (
-            <tr key={other.id}>
-              <th scope="row">
-                {other.id === run.id ? (
-                  `This run (${other.id})`
-                ) : (
-                  <Link to={`/leagues/${league.id}/runs/${other.id}`}>Run {other.id}</Link>
-                )}
-              </th>
-              <td>{statusText[other.status]}</td>
-              {other.score ? (
-                <>
-                  <td>{other.score.value}</td>
-                  {subScores.map(([key]) => (
-                    <td key={key}>{other.score!.subScores[key]}</td>
-                  ))}
-                </>
-              ) : (
-                <td colSpan={1 + subScores.length} />
-              )}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {diagnostics ? (
-        <>
-          <h2>Explanation</h2>
-          <ul>
-            {diagnostics.explanation.map((statement) => (
-              <li key={statement}>{statement}</li>
-            ))}
-          </ul>
-          <table>
-            <caption>Diagnostics</caption>
-            <tbody>
-              <tr>
-                <th scope="row">Rating gap (mean, min, max)</th>
-                <td>
-                  {diagnostics.ratingGaps.mean}, {diagnostics.ratingGaps.min}, {diagnostics.ratingGaps.max}
-                </td>
-              </tr>
-              <tr>
-                <th scope="row">Rematches</th>
-                <td>{diagnostics.rematches}</td>
-              </tr>
-              <tr>
-                <th scope="row">Expected blowouts</th>
-                <td>{diagnostics.expectedBlowouts}</td>
-              </tr>
-            </tbody>
-          </table>
-          <table>
-            <caption>Timeslot distribution</caption>
-            <thead>
-              <tr>
-                <th>Team</th>
-                {problem.timeslots.map((timeslot) => (
-                  <th key={timeslot}>{timeslot}</th>
+        <Panel title="Schedule" className="panel-spaced">
+          <Table.Root size="1" className="grid-table">
+            <caption>Field by timeslot</caption>
+            <Table.Header>
+              <Table.Row>
+                <Table.ColumnHeaderCell>Time</Table.ColumnHeaderCell>
+                {problem.fields.map((field) => (
+                  <Table.ColumnHeaderCell key={field}>{field}</Table.ColumnHeaderCell>
                 ))}
-              </tr>
-            </thead>
-            <tbody>
-              {diagnostics.timeslotCounts.map(({ team, counts }) => (
-                <tr key={team}>
-                  <th scope="row">{team}</th>
-                  {counts.map((count, index) => (
-                    <td key={problem.timeslots[index]}>{count}</td>
-                  ))}
-                </tr>
+              </Table.Row>
+            </Table.Header>
+            <Table.Body>
+              {problem.timeslots.map((timeslot) => (
+                <Table.Row key={timeslot}>
+                  <Table.RowHeaderCell>{timeslot}</Table.RowHeaderCell>
+                  {problem.fields.map((field) => {
+                    const game = games.find((game) => game.field === field && game.timeslot === timeslot);
+                    return <Table.Cell key={field}>{game ? `${game.teams[0]} vs ${game.teams[1]}` : ""}</Table.Cell>;
+                  })}
+                </Table.Row>
               ))}
-            </tbody>
-          </table>
-        </>
+            </Table.Body>
+          </Table.Root>
+        </Panel>
       ) : null}
-      {result && "objective" in result && result.objective ? (
-        <table>
-          <caption>Objective value {result.objective.value}</caption>
-          <thead>
-            <tr>
-              <th>Soft goal</th>
-              <th>Weight</th>
-              <th>Contribution</th>
-            </tr>
-          </thead>
-          <tbody>
-            {softGoals.map(([goal, label]) => (
-              <tr key={goal}>
-                <th scope="row">{label}</th>
-                <td>{problem.weights?.[goal]}</td>
-                <td>{result.objective.terms[goal]}</td>
-              </tr>
+
+      <Panel title="Compare" className="panel-spaced">
+        <Table.Root size="1">
+          <caption>Runs for week {run.targetWeek}</caption>
+          <Table.Header>
+            <Table.Row>
+              <Table.ColumnHeaderCell>Run</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell>Status</Table.ColumnHeaderCell>
+              <Table.ColumnHeaderCell>Score</Table.ColumnHeaderCell>
+              {subScores.map(([key, label]) => (
+                <Table.ColumnHeaderCell key={key}>{label}</Table.ColumnHeaderCell>
+              ))}
+            </Table.Row>
+          </Table.Header>
+          <Table.Body>
+            {weekRuns.map((other) => (
+              <Table.Row key={other.id} className={other.id === run.id ? "current-row" : undefined}>
+                <Table.RowHeaderCell>
+                  {other.id === run.id ? (
+                    `This run (${other.id})`
+                  ) : (
+                    <Link to={`/leagues/${league.id}/runs/${other.id}`}>Run {other.id}</Link>
+                  )}
+                </Table.RowHeaderCell>
+                <Table.Cell>{statusText[other.status]}</Table.Cell>
+                {other.score ? (
+                  <>
+                    <Table.Cell className="meter">{other.score.value}</Table.Cell>
+                    {subScores.map(([key]) => (
+                      <Table.Cell key={key}>{other.score!.subScores[key]}</Table.Cell>
+                    ))}
+                  </>
+                ) : (
+                  <Table.Cell colSpan={1 + subScores.length} />
+                )}
+              </Table.Row>
             ))}
-          </tbody>
-        </table>
+          </Table.Body>
+        </Table.Root>
+      </Panel>
+
+      {diagnostics ? (
+        <Grid columns={{ initial: "1", md: "2" }} gap="5" className="panel-spaced">
+          <Panel title="Explanation">
+            <ul className="explanation">
+              {diagnostics.explanation.map((statement) => (
+                <li key={statement}>{statement}</li>
+              ))}
+            </ul>
+            <Table.Root size="1" mt="3">
+              <caption>Diagnostics</caption>
+              <Table.Body>
+                <Table.Row>
+                  <Table.RowHeaderCell>Rating gap (mean, min, max)</Table.RowHeaderCell>
+                  <Table.Cell>
+                    {diagnostics.ratingGaps.mean}, {diagnostics.ratingGaps.min}, {diagnostics.ratingGaps.max}
+                  </Table.Cell>
+                </Table.Row>
+                <Table.Row>
+                  <Table.RowHeaderCell>Rematches</Table.RowHeaderCell>
+                  <Table.Cell>{diagnostics.rematches}</Table.Cell>
+                </Table.Row>
+                <Table.Row>
+                  <Table.RowHeaderCell>Expected blowouts</Table.RowHeaderCell>
+                  <Table.Cell>{diagnostics.expectedBlowouts}</Table.Cell>
+                </Table.Row>
+              </Table.Body>
+            </Table.Root>
+          </Panel>
+          <Panel title="Timeslots">
+            <Table.Root size="1" className="dense">
+              <caption>Timeslot distribution</caption>
+              <Table.Header>
+                <Table.Row>
+                  <Table.ColumnHeaderCell>Team</Table.ColumnHeaderCell>
+                  {problem.timeslots.map((timeslot) => (
+                    <Table.ColumnHeaderCell key={timeslot}>{timeslot}</Table.ColumnHeaderCell>
+                  ))}
+                </Table.Row>
+              </Table.Header>
+              <Table.Body>
+                {diagnostics.timeslotCounts.map(({ team, counts }) => (
+                  <Table.Row key={team}>
+                    <Table.RowHeaderCell>{team}</Table.RowHeaderCell>
+                    {counts.map((count, index) => (
+                      <Table.Cell key={problem.timeslots[index]} data-zero={count === 0 || undefined}>
+                        {count}
+                      </Table.Cell>
+                    ))}
+                  </Table.Row>
+                ))}
+              </Table.Body>
+            </Table.Root>
+          </Panel>
+        </Grid>
       ) : null}
-    </main>
+
+      {result && "objective" in result && result.objective ? (
+        <Panel title="Objective" className="panel-spaced">
+          <Table.Root size="1">
+            <caption>Objective value {result.objective.value}</caption>
+            <Table.Header>
+              <Table.Row>
+                <Table.ColumnHeaderCell>Soft goal</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell>Weight</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell>Contribution</Table.ColumnHeaderCell>
+              </Table.Row>
+            </Table.Header>
+            <Table.Body>
+              {softGoals.map(([goal, label]) => (
+                <Table.Row key={goal}>
+                  <Table.RowHeaderCell>{label}</Table.RowHeaderCell>
+                  <Table.Cell>{problem.weights?.[goal]}</Table.Cell>
+                  <Table.Cell>{result.objective.terms[goal]}</Table.Cell>
+                </Table.Row>
+              ))}
+            </Table.Body>
+          </Table.Root>
+        </Panel>
+      ) : null}
+    </>
   );
 }
