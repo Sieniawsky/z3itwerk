@@ -103,6 +103,11 @@ export async function runSync(
         league.teams.map((team) => team.rating),
       ],
     );
+    await client.query(
+      `INSERT INTO snapshot_fields (snapshot_id, tuc_field_id, name)
+       SELECT $1, * FROM unnest($2::bigint[], $3::text[])`,
+      [snapshotId, league.fields.map((field) => field.tucId), league.fields.map((field) => field.name)],
+    );
     const games = league.games;
     await client.query(
       `INSERT INTO snapshot_games (snapshot_id, tuc_game_id, week, date, timeslot, field, home_team_id,

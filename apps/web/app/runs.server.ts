@@ -9,7 +9,7 @@ import {
 import { constraintsFor } from "./constraints.server";
 import type { League } from "./leagues.server";
 import { poolFor } from "./pool.server";
-import { maxWeight, softGoals } from "./soft-goals";
+import { readWeights } from "./soft-goals";
 
 export type RunStatus = "running" | "succeeded" | "infeasible" | "failed";
 
@@ -84,15 +84,8 @@ export function parseRunForm(form: FormData, league: League, defaultTargetWeek: 
   if (timeLimitSeconds === null || timeLimitSeconds > maxTimeLimitSeconds) {
     return { error: `The timeout must be 1 to ${maxTimeLimitSeconds} seconds.` };
   }
-  const weights = { ...league.weights };
-  for (const [goal] of softGoals) {
-    const value = String(form.get(`weight.${goal}`) ?? "").trim();
-    if (value === "") continue;
-    if (!/^\d+$/.test(value) || Number(value) > maxWeight) {
-      return { error: `Each weight must be a whole number from 0 to ${maxWeight}.` };
-    }
-    weights[goal] = Number(value);
-  }
+  const weights = readWeights(form, league.weights);
+  if ("error" in weights) return weights;
   return { targetWeek, ratingWindow, timeLimitSeconds, singleThread: form.get("singleThread") !== null, weights };
 }
 
@@ -125,7 +118,7 @@ export async function createRun(
   );
   const names = new Map(teams.map((team) => [team.tucId, team.name]));
   const seen = [...new Set(games.map((game) => game.field))].sort();
-  // shortcut: TUC's field names when the snapshot uses exactly the league's field count; named fields come with #22.
+  // TUC's field names, as history uses them, when the snapshot's games use exactly the league's field count.
   const fields =
     seen.length === league.fieldCount
       ? seen

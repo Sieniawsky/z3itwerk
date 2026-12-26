@@ -2,11 +2,20 @@ import { Form, Link, data, redirect, useActionData, useLoaderData } from "react-
 import { prepareDatabase } from "../db.server";
 import type { AppDeps } from "../deps.server";
 import { productionDeps } from "../deps.server";
-import { findLeague, markPast } from "../leagues.server";
+import {
+  findLeague,
+  leagueFields,
+  markPast,
+  ordinal,
+  parsePinsForm,
+  saveDefaultWeights,
+  savePlayoffPins,
+} from "../leagues.server";
 import { usePollWhile } from "../poll";
 import { latestSnapshot } from "../runs.server";
 import { beginSync, finishSync, latestSync, snapshots, type SnapshotDiff } from "../sync.server";
 import { readAuthenticated } from "../session.server";
+import { maxWeight, readWeights, softGoals } from "../soft-goals";
 
 type Args = { request: Request; params: { leagueId?: string } };
 
@@ -18,6 +27,7 @@ export async function loader(args: Args, deps?: AppDeps) {
   if (!league) throw data("League not found", { status: 404 });
   return {
     league,
+    fields: await leagueFields(resolved.databaseUrl, league.id),
     latestSync: await latestSync(resolved.databaseUrl, league.id),
     snapshots: await snapshots(resolved.databaseUrl, league.id),
   };
@@ -29,9 +39,25 @@ export async function action(args: Args, deps?: AppDeps) {
   await prepareDatabase(resolved.databaseUrl);
   const league = await findLeague(resolved.databaseUrl, args.params.leagueId ?? "");
   if (!league) throw data("League not found", { status: 404 });
-  if ((await args.request.formData()).get("intent") === "markPast") {
+  const form = await args.request.formData();
+  const intent = form.get("intent");
+  if (intent === "markPast") {
     await markPast(resolved.databaseUrl, league.id);
     return { markedPast: true };
+  }
+  if (intent === "savePins" || intent === "saveWeights") {
+    if (league.past) return data({ error: "A past league is read-only." }, { status: 409 });
+    if (intent === "savePins") {
+      const fields = (await leagueFields(resolved.databaseUrl, league.id)).map((field) => field.name);
+      const pins = parsePinsForm(form, league, fields);
+      if ("error" in pins) return data(pins, { status: 400 });
+      await savePlayoffPins(resolved.databaseUrl, league.id, pins);
+    } else {
+      const weights = readWeights(form, league.weights);
+      if ("error" in weights) return data(weights, { status: 400 });
+      await saveDefaultWeights(resolved.databaseUrl, league.id, weights);
+    }
+    return { saved: intent };
   }
   if (league.past && (await latestSnapshot(resolved.databaseUrl, league.id))) {
     return data({ error: "A past league syncs once and is then read-only." }, { status: 409 });
@@ -68,7 +94,8 @@ function describeDiff(diff: SnapshotDiff): string {
 }
 
 export default function LeaguePage() {
-  const { league, latestSync, snapshots } = useLoaderData<typeof loader>();
+  const { league, fields, latestSync, snapshots } = useLoaderData<typeof loader>();
+  const fieldNames = fields.map((field) => field.name);
   const result = useActionData<typeof action>();
   const running = latestSync?.status === "running";
   usePollWhile(running);
@@ -80,6 +107,7 @@ export default function LeaguePage() {
       </p>
       <h1>{snapshots[0]?.leagueName ?? league.tucUrl}</h1>
       {league.past ? <p>Past league: read-only. Schedules, fairness and scores can be viewed, but not generated.</p> : null}
+      {result && "error" in result ? <p role="alert">{result.error}</p> : null}
       <dl>
         <dt>TUC</dt>
         <dd>
@@ -88,7 +116,7 @@ export default function LeaguePage() {
         <dt>Teams</dt>
         <dd>{league.teamCount}</dd>
         <dt>Fields</dt>
-        <dd>{league.fieldCount}</dd>
+        <dd>{fieldNames.length ? fieldNames.join(", ") : league.fieldCount}</dd>
         <dt>Timeslots</dt>
         <dd>{league.timeslots.join(", ")}</dd>
         <dt>Season length</dt>
@@ -115,6 +143,83 @@ export default function LeaguePage() {
         </Form>
       )}
 
+      <h2>Default Soft goal weights</h2>
+      <Form method="post">
+        <input type="hidden" name="intent" value="saveWeights" />
+        {/* key: a save remounts the inputs with the stored values. */}
+        <fieldset disabled={league.past} key={JSON.stringify(league.weights)}>
+          <legend>Where Generate's sliders start, 0 to {maxWeight} (0 ignores a goal)</legend>
+          {softGoals.map(([goal, label]) => (
+            <p key={goal}>
+              <label htmlFor={`weight-${goal}`}>{label}</label>{" "}
+              <input
+                id={`weight-${goal}`}
+                type="number"
+                name={`weight.${goal}`}
+                min={0}
+                max={maxWeight}
+                step={1}
+                required
+                defaultValue={league.weights[goal]}
+              />
+            </p>
+          ))}
+          <button type="submit">Save weights</button>
+        </fieldset>
+      </Form>
+
+      <h2>Playoff pins</h2>
+      <p>Each pin fixes a placement game of the final playoff week to a field and timeslot.</p>
+      {fieldNames.length ? null : <p>Sync the league to edit its pins: field names come from TUC.</p>}
+      <Form method="post">
+        <input type="hidden" name="intent" value="savePins" />
+        <fieldset disabled={league.past || !fieldNames.length} key={JSON.stringify(league.playoffPins)}>
+          <table>
+            <thead>
+              <tr>
+                <th>Placement game</th>
+                <th>Field</th>
+                <th>Timeslot</th>
+              </tr>
+            </thead>
+            <tbody>
+              {/* The last, blank row adds a pin; blanking a row removes its pin. */}
+              {[...league.playoffPins, { placement: "", field: "", timeslot: "" }].map((pin, index) => (
+                <tr key={index}>
+                  <td>
+                    <input
+                      type="number"
+                      name="placement"
+                      min={1}
+                      max={league.teamCount}
+                      aria-label={typeof pin.placement === "number" ? `${ordinal(pin.placement)} place game` : "New pin's placement"}
+                      defaultValue={pin.placement}
+                    />
+                  </td>
+                  <td>
+                    <select name="field" aria-label="Field" defaultValue={pin.field}>
+                      <option value="" />
+                      {[...new Set([...fieldNames, ...(pin.field ? [pin.field] : [])])].map((name) => (
+                        <option key={name}>{name}</option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>
+                    <select name="timeslot" aria-label="Timeslot" defaultValue={pin.timeslot}>
+                      <option value="" />
+                      {league.timeslots.map((slot) => (
+                        <option key={slot}>{slot}</option>
+                      ))}
+                    </select>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <button type="submit">Save pins</button>
+        </fieldset>
+      </Form>
+
       <h2>Sync</h2>
       {league.past && snapshots.length ? null : (
         <Form method="post">
@@ -132,7 +237,6 @@ export default function LeaguePage() {
       ) : (
         <p role="status">Not synced yet.</p>
       )}
-      {result && "error" in result ? <p role="alert">{result.error}</p> : null}
 
       <h2>Sync snapshots</h2>
       {snapshots.length ? (

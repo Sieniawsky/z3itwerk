@@ -161,7 +161,16 @@ function tucLeague(ratingShift = 0): SyncedLeague {
       result: week === 1 ? { homeScore: 15, awayScore: 12, isDefault: false, homeRatingPoints: 9 } : null,
     })),
   );
-  return { name: "2026 Fall Indoor Monday West", teams, games };
+  return {
+    name: "2026 Fall Indoor Monday West",
+    teams,
+    fields: [
+      { tucId: 235, name: "LAM A" },
+      { tucId: 236, name: "LAM B" },
+      { tucId: 192, name: "LAM C" },
+    ],
+    games,
+  };
 }
 
 async function newLeague(fields: Record<string, string> = {}): Promise<string> {
@@ -292,6 +301,131 @@ async function dashboardOf(leagueId: string) {
   if (shown instanceof Response) throw new Error("expected a dashboard");
   return shown;
 }
+
+async function editLeague(leagueId: string, intent: string, fields: Record<string, string | string[]>) {
+  const body = new URLSearchParams({ intent });
+  for (const [name, value] of Object.entries(fields)) {
+    for (const item of [value].flat()) body.append(name, item);
+  }
+  return startSync(
+    {
+      request: new Request(`http://localhost/leagues/${leagueId}`, {
+        method: "POST",
+        headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+        body,
+      }),
+      params: { leagueId },
+    },
+    deps(),
+  );
+}
+
+function renderDashboard(shown: Awaited<ReturnType<typeof dashboardOf>>, leagueId: string) {
+  const Stub = createRoutesStub([{ path: "/leagues/:leagueId", Component: LeaguePage, loader: () => shown }]);
+  render(<Stub initialEntries={[`/leagues/${leagueId}`]} />);
+}
+
+describe("named fields and playoff pins", () => {
+  it("stores each field's TUC id and name with the snapshot and shows them", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+
+    const shown = await dashboardOf(leagueId);
+    expect(shown.fields).toEqual([
+      { tucId: "235", name: "LAM A" },
+      { tucId: "236", name: "LAM B" },
+      { tucId: "192", name: "LAM C" },
+    ]);
+    renderDashboard(shown, leagueId);
+    expect(await screen.findByText("LAM A, LAM B, LAM C")).toBeInTheDocument();
+  });
+
+  it("seeds the playoff pins with the defaults and saves edits", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    expect((await dashboardOf(leagueId)).league.playoffPins).toEqual([
+      { placement: 1, field: "LAM B", timeslot: "20:00" },
+      { placement: 9, field: "LAM B", timeslot: "21:00" },
+    ]);
+
+    // A blank row is the form's spare one, for adding a pin.
+    await editLeague(leagueId, "savePins", {
+      placement: ["3", "1", ""],
+      field: ["LAM C", "LAM A", ""],
+      timeslot: ["23:00", "19:00", ""],
+    });
+
+    expect((await dashboardOf(leagueId)).league.playoffPins).toEqual([
+      { placement: 1, field: "LAM A", timeslot: "19:00" },
+      { placement: 3, field: "LAM C", timeslot: "23:00" },
+    ]);
+  });
+
+  it("refuses a pin naming a field or timeslot the league doesn't have, or a doubled placement or slot", async () => {
+    const leagueId = await newLeague();
+    const pins = (placement: string[], field: string[], timeslot: string[]) =>
+      editLeague(leagueId, "savePins", { placement, field, timeslot });
+    expect(refusal(await pins(["1"], ["LAM B"], ["20:00"])).data).toEqual({
+      error: "Sync the league first: its field names come from TUC.",
+    });
+    await syncWith(leagueId, tucLeague());
+
+    expect(refusal(await pins(["1"], ["LAM D"], ["20:00"])).data).toEqual({
+      error: "The 1st place pin names LAM D, which is not one of this league's fields (LAM A, LAM B, LAM C).",
+    });
+    expect(refusal(await pins(["2"], ["LAM B"], ["18:00"])).data).toEqual({
+      error: "The 2nd place pin names 18:00, which is not one of this league's timeslots.",
+    });
+    expect(refusal(await pins(["0"], ["LAM B"], ["20:00"])).data).toEqual({
+      error: "A pin's placement must be a whole number from 1 to 30.",
+    });
+    expect(refusal(await pins(["1", "1"], ["LAM A", "LAM B"], ["20:00", "21:00"])).data).toEqual({
+      error: "Only one pin can name the 1st place game.",
+    });
+    expect(refusal(await pins(["1", "3"], ["LAM B", "LAM B"], ["20:00", "20:00"])).data).toEqual({
+      error: "The 1st and 3rd place pins both name LAM B at 20:00.",
+    });
+    expect((await dashboardOf(leagueId)).league.playoffPins).toHaveLength(2);
+  });
+});
+
+describe("default Soft goal weights", () => {
+  it("starts a new league from the recommended defaults and shows them with the Generate labels", async () => {
+    const leagueId = await newLeague();
+
+    const shown = await dashboardOf(leagueId);
+    expect(shown.league.weights).toEqual(defaultWeights);
+    renderDashboard(shown, leagueId);
+    expect(await screen.findByRole("spinbutton", { name: "Rematches" })).toHaveValue(8);
+    expect(screen.getByRole("spinbutton", { name: "10pm + 11pm balance" })).toHaveValue(5);
+  });
+
+  it("saves edited defaults, which seed Generate's sliders, and leaves stored runs alone", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    const runId = await startedRun(leagueId);
+
+    await editLeague(leagueId, "saveWeights", { "weight.rematches": "3", "weight.fieldBalance": "0" });
+
+    const edited = { ...defaultWeights, rematches: 3, fieldBalance: 0 };
+    expect((await generatePageOf(leagueId)).league.weights).toEqual(edited);
+    expect((await runOf(leagueId, runId)).run.problem.weights).toEqual(defaultWeights);
+    expect(refusal(await editLeague(leagueId, "saveWeights", { "weight.rematches": "11" })).data).toEqual({
+      error: "Each weight must be a whole number from 0 to 10.",
+    });
+  });
+
+  it("keeps a past league's defaults and pins read-only", async () => {
+    const leagueId = await newLeague({ past: "on" });
+    await syncWith(leagueId, tucLeague());
+
+    expect(refusal(await editLeague(leagueId, "saveWeights", { "weight.rematches": "3" })).init?.status).toBe(409);
+    expect(refusal(await editLeague(leagueId, "savePins", { placement: "1", field: "LAM A", timeslot: "19:00" })).init?.status).toBe(409);
+    expect((await dashboardOf(leagueId)).league.weights).toEqual(defaultWeights);
+    renderDashboard(await dashboardOf(leagueId), leagueId);
+    expect(await screen.findByRole("spinbutton", { name: "Rematches" })).toBeDisabled();
+  });
+});
 
 describe("re-sync diffs", () => {
   it("summarizes what changed since the previous snapshot", async () => {
@@ -601,7 +735,7 @@ const defaultWeights = {
   lateBalance: 5,
   timeslotBalance: 5,
   ratingDifference: 5,
-  rematches: 5,
+  rematches: 8,
   consecutiveLateOrEarly: 5,
   fieldBalance: 5,
   manualConstraints: 5,
@@ -745,13 +879,13 @@ describe("generating a schedule", () => {
     render(<Stub initialEntries={[`/leagues/${leagueId}/generate`]} />);
     const rematches = await screen.findByRole("slider", { name: /Rematches/ });
     expect(screen.getAllByRole("slider").map((slider) => (slider as HTMLInputElement).value)).toEqual(
-      Array(7).fill("5"),
+      ["5", "5", "5", "8", "5", "5", "5"],
     );
 
     fireEvent.change(rematches, { target: { value: "7" } });
     expect(rematches).toHaveValue("7");
     fireEvent.click(screen.getByRole("button", { name: "Reset weights" }));
-    expect(rematches).toHaveValue("5");
+    expect(rematches).toHaveValue("8");
   });
 
   it("stores the chosen weights with the run and shows them with the objective breakdown", async () => {

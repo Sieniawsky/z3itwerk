@@ -53,6 +53,23 @@ export interface HistoryGame {
   teams: [string, string];
 }
 /**
+ * Fixes a Placement game of the final Playoff week to one Slot.
+ *
+ * This interface was referenced by `SolveContract`'s JSON-Schema
+ * via the `definition` "PlayoffPin".
+ */
+export interface PlayoffPin {
+  /**
+   * The place the game decides: 1 for the 1st place game.
+   */
+  placement: number;
+  /**
+   * One of the problem's fields, by its TUC name.
+   */
+  field: string;
+  timeslot: string;
+}
+/**
  * This interface was referenced by `SolveContract`'s JSON-Schema
  * via the `definition` "SolveProblem".
  */
@@ -63,6 +80,8 @@ export interface SolveProblem {
    */
   teams: [Team, Team, ...Team[]];
   /**
+   * Field names as TUC gives them, e.g. LAM B. Fields are equivalent except where a Playoff pin names one.
+   *
    * @minItems 1
    */
   fields: [string, ...string[]];
@@ -87,6 +106,10 @@ export interface SolveProblem {
    */
   constraints: ManualConstraint[];
   weights: Weights;
+  /**
+   * The League's Playoff pins, which apply only when the Target week is the final Playoff week.
+   */
+  playoffPins?: PlayoffPin[];
   settings: SolveSettings;
 }
 /**

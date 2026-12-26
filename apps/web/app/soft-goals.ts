@@ -12,3 +12,17 @@ export const softGoals: Array<[keyof Weights, string]> = [
 ];
 
 export const maxWeight = 10;
+
+/** Reads the form's `weight.<goal>` inputs over `base`, keeping a goal whose input is blank or missing. */
+export function readWeights(form: FormData, base: Weights): Weights | { error: string } {
+  const weights = { ...base };
+  for (const [goal] of softGoals) {
+    const value = String(form.get(`weight.${goal}`) ?? "").trim();
+    if (value === "") continue;
+    if (!/^\d+$/.test(value) || Number(value) > maxWeight) {
+      return { error: `Each weight must be a whole number from 0 to ${maxWeight}.` };
+    }
+    weights[goal] = Number(value);
+  }
+  return weights;
+}

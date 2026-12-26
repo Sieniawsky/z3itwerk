@@ -86,6 +86,18 @@ describe("sync", () => {
     expect(league.teams).toContainEqual({ tucId: 10730, name: "Lucky Huckers", rating: 1571 });
   });
 
+  it("imports every field with its TUC id and name, in name order", async () => {
+    const { fetch } = fakeTuc(withGamePages(activeLeague(), "932", () => page("active/game-tie.html")));
+
+    const league = await sync(`${tuc}/leagues/view?league=932`, credentials, fetch);
+
+    expect(league.fields).toEqual([
+      { tucId: 235, name: "LAM A" },
+      { tucId: 236, name: "LAM B" },
+      { tucId: 192, name: "LAM C" },
+    ]);
+  });
+
   it("takes the league name from the league page, not a logged-in account prompt", async () => {
     const view = `${tuc}/leagues/view?league=932`;
     const pages = withGamePages(activeLeague(), "932", () => page("active/game-tie.html"));

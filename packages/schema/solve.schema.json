@@ -77,6 +77,32 @@
         }
       }
     },
+    "PlayoffPin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "placement",
+        "field",
+        "timeslot"
+      ],
+      "description": "Fixes a Placement game of the final Playoff week to one Slot.",
+      "properties": {
+        "placement": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The place the game decides: 1 for the 1st place game."
+        },
+        "field": {
+          "type": "string",
+          "minLength": 1,
+          "description": "One of the problem's fields, by its TUC name."
+        },
+        "timeslot": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "SolveProblem": {
       "type": "object",
       "additionalProperties": false,
@@ -110,7 +136,8 @@
             "type": "string",
             "minLength": 1
           },
-          "minItems": 1
+          "minItems": 1,
+          "description": "Field names as TUC gives them, e.g. LAM B. Fields are equivalent except where a Playoff pin names one."
         },
         "timeslots": {
           "type": "array",
@@ -150,6 +177,13 @@
         },
         "weights": {
           "$ref": "#/$defs/Weights"
+        },
+        "playoffPins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlayoffPin"
+          },
+          "description": "The League's Playoff pins, which apply only when the Target week is the final Playoff week."
         },
         "settings": {
           "$ref": "#/$defs/SolveSettings"

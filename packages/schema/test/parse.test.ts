@@ -41,6 +41,13 @@ describe("solve schema", () => {
     });
   });
 
+  it("carries Playoff pins, each fixing a placement to a field and timeslot", () => {
+    const problem = fixture("thirty-team-problem.json") as Record<string, unknown>;
+    const pins = [{ placement: 1, field: "Field 2", timeslot: "8pm" }];
+    expect(parseSolveProblem({ ...problem, playoffPins: pins }).playoffPins).toEqual(pins);
+    expect(() => parseSolveProblem({ ...problem, playoffPins: [{ ...pins[0], placement: 0 }] })).toThrow(SchemaError);
+  });
+
   it("rejects a problem that omits the schema version", () => {
     const problem = fixture("thirty-team-problem.json") as Record<string, unknown>;
     delete problem.schemaVersion;

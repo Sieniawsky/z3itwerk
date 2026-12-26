@@ -11,6 +11,7 @@ export type {
   Objective,
   ScheduleResult,
   ScheduleScore,
+  PlayoffPin,
   SolveProblem,
   SolveResult,
   Weights,
