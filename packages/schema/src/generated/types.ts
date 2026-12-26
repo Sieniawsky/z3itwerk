@@ -245,6 +245,10 @@ export interface Weights {
    * Balance each team's field counts.
    */
   fieldBalance: number;
+  /**
+   * Keep soft Manual constraints. Its unit is large, so at equal weights they hold unless the Hard rules leave no room.
+   */
+  manualConstraints: number;
 }
 /**
  * This interface was referenced by `SolveContract`'s JSON-Schema
@@ -289,7 +293,7 @@ export interface Objective {
     consecutiveLateOrEarly: number;
     fieldBalance: number;
     /**
-     * The fixed cost of each soft Manual constraint not met.
+     * The cost of soft Manual constraints not met.
      */
     manualConstraints: number;
   };

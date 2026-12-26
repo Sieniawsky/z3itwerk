@@ -145,7 +145,8 @@
     "ratingDifference": 5,
     "rematches": 5,
     "consecutiveLateOrEarly": 5,
-    "fieldBalance": 5
+    "fieldBalance": 5,
+    "manualConstraints": 5
   },
   "settings": {
     "timeLimitSeconds": 60,

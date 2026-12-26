@@ -604,6 +604,7 @@ const defaultWeights = {
   rematches: 5,
   consecutiveLateOrEarly: 5,
   fieldBalance: 5,
+  manualConstraints: 5,
 };
 
 describe("generating a schedule", () => {
@@ -744,7 +745,7 @@ describe("generating a schedule", () => {
     render(<Stub initialEntries={[`/leagues/${leagueId}/generate`]} />);
     const rematches = await screen.findByRole("slider", { name: /Rematches/ });
     expect(screen.getAllByRole("slider").map((slider) => (slider as HTMLInputElement).value)).toEqual(
-      Array(6).fill("5"),
+      Array(7).fill("5"),
     );
 
     fireEvent.change(rematches, { target: { value: "7" } });

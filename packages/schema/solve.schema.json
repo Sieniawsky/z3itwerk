@@ -247,7 +247,8 @@
         "ratingDifference",
         "rematches",
         "consecutiveLateOrEarly",
-        "fieldBalance"
+        "fieldBalance",
+        "manualConstraints"
       ],
       "description": "One weight per Soft goal, 0 (ignored) to 10. The engine scales each so that equal weights roughly follow the PRD's priority order, highest first.",
       "properties": {
@@ -286,6 +287,12 @@
           "minimum": 0,
           "maximum": 10,
           "description": "Balance each team's field counts."
+        },
+        "manualConstraints": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "Keep soft Manual constraints. Its unit is large, so at equal weights they hold unless the Hard rules leave no room."
         }
       }
     },
@@ -342,7 +349,7 @@
             "manualConstraints": {
               "type": "integer",
               "minimum": 0,
-              "description": "The fixed cost of each soft Manual constraint not met."
+              "description": "The cost of soft Manual constraints not met."
             }
           }
         }

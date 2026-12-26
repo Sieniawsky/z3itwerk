@@ -99,7 +99,7 @@ To avoid painting later weeks into a corner, each solve uses a **rolling horizon
 4. Minimize repeat opponents within the current season, with a penalty that decays as the previous meeting gets older. Prior seasons are ignored.
 5. Avoid late (10/11pm) or early (7pm) slots in consecutive weeks for the same team.
 6. Balance field usage (fields are treated as equivalent, low weight).
-7. Soft manual constraints.
+7. Soft manual constraints. Listed last, but weighted heavily by default so that they hold whenever the hard rules allow; the scheduler lowers their weight to let them give way.
 
 In playoff weeks, **11pm balance** becomes the highest-priority soft goal (ADR-0010). The solver prefers that no team gets another 11pm game before every team has had the same number (the 11pm cycle order) and that the season ends with counts at most one apart. Fixed matchups may make this impossible, and the diagnostics name any team left out of balance. Rating closeness and repeat opponents are fixed by the matchups and have no effect. The remaining soft goals apply as above. Placement games get no slot preference beyond their pins.
 

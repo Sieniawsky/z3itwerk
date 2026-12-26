@@ -513,3 +513,16 @@ def test_the_engine_handler_scores_a_score_request_and_solves_a_problem():
         problem, week_five_schedule()
     )
     assert "games" in handler(problem, None)
+
+
+@pytest.mark.parametrize(("weight", "kept"), [(0, False), (5, True)])
+def test_the_manual_constraints_weight_decides_whether_a_costly_soft_constraint_holds(weight, kept):
+    # Locking Teams 1 and 9 (80 apart) costs rating difference; at weight 0 nothing pays for keeping the lock.
+    problem = league([1500 + 10 * i for i in range(30)], 100, four_played_weeks(), week=5)
+    problem["constraints"] = [{**HARD_CONSTRAINTS["lockedMatchup"], "hard": False}]
+    problem["weights"] = {**{goal: 0 for goal in WEIGHTS}, "ratingDifference": 5, "manualConstraints": weight}
+    problem["settings"] = {**SETTINGS, "singleThread": True}
+
+    games = solve(problem)["games"]
+
+    assert any(sorted(g["teams"]) == ["Team 1", "Team 9"] for g in games) == kept

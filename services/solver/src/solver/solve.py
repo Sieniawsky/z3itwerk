@@ -19,10 +19,9 @@ UNIT = {
     "rematches": 200,  # per Rematch, divided by the weeks since the last meeting
     "consecutiveLateOrEarly": 50,  # per team late (or early) again the week after
     "fieldBalance": 20,  # per game of spread in one field's counts, Target week only
+    # per soft Manual constraint not met, at each week it applies to; large, so these hold unless the weight is lowered
+    "manualConstraints": 2000,
 }
-# The cost of each soft Manual constraint not met, at each week it applies to. Above a game of late spread at weight
-# 10, so a soft constraint gives way only when the Hard rules leave no room for it.
-SOFT_CONSTRAINT_COST = 20000
 
 
 def solver_for(settings: dict) -> cp_model.CpSolver:
@@ -244,7 +243,8 @@ def soft_goals(plan: Plan, problem: dict, gap: dict) -> dict:
                     model.add(both >= plan.games_of(i, h - 1, at_timeslots) + plan.games_of(i, h, at_timeslots) - 1)
                     repeats.append(both)
         terms["consecutiveLateOrEarly"] = cost["consecutiveLateOrEarly"] * sum(repeats)
-    terms["manualConstraints"] = SOFT_CONSTRAINT_COST * sum(1 - kept for kept in plan.kept)
+    if cost["manualConstraints"]:
+        terms["manualConstraints"] = cost["manualConstraints"] * sum(1 - kept for kept in plan.kept)
     return terms
 
 

@@ -201,13 +201,6 @@ export default function ReviewPage() {
                 <td>{result.objective.terms[goal]}</td>
               </tr>
             ))}
-            {result.objective.terms.manualConstraints ? (
-              <tr>
-                <th scope="row">Soft manual constraints not met</th>
-                <td />
-                <td>{result.objective.terms.manualConstraints}</td>
-              </tr>
-            ) : null}
           </tbody>
         </table>
       ) : null}

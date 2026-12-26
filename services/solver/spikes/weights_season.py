@@ -31,7 +31,7 @@ def season(weights, seed, weeks, window, limit, k=32.0):
         problem = {
             "schemaVersion": "3", "teams": [{"name": n, "rating": round(r)} for n, r in zip(names, ratings)],
             "fields": FIELDS, "timeslots": TIMESLOTS, "history": history, "targetWeek": week,
-            "regularSeasonWeeks": weeks, "ratingWindow": window, "constraints": [], "weights": weights,
+            "regularSeasonWeeks": weeks, "ratingWindow": window, "constraints": [], "weights": {**weights, "manualConstraints": 5},
             "settings": {"timeLimitSeconds": limit, "seed": 1, "singleThread": False},
         }
         result = solve(problem)

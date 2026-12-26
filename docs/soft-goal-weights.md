@@ -12,6 +12,7 @@ What each **Soft goal** weight means, the defaults a **League** should start fro
 | 4. **Rematches** | `rematches` | **8** |
 | 5. Late or early **Timeslot** in consecutive weeks | `consecutiveLateOrEarly` | 5 |
 | 6. **Field** balance | `fieldBalance` | 5 |
+| 7. Soft **Manual constraints** | `manualConstraints` | 5 |
 
 Migration 0005 starts every League at 5 for all six. Raising `rematches` to 8 is tentative. In the simulations it cut **Rematches**, recent ones most, at no visible cost to rating difference, which matches the PRD goal "Minimize repeat matchups, with recent rematches penalized most". The effect is within the run-to-run noise of three seeds, though, so **Backtests** should confirm it before it becomes permanent.
 
@@ -27,10 +28,9 @@ Weights run from 0 (the goal is ignored) to 10. The engine multiplies each weigh
 | Rematches | 200 divided by the weeks since the last meeting | 1000 for last week's opponent, 250 for one from 4 weeks ago |
 | Consecutive late or early | 50 per team | 250 |
 | Field balance | 20 per game of spread at one Field (Target week only) | 100 |
+| Soft Manual constraints | 2000 per constraint not met, at each week it applies to | 10000 |
 
-A soft **Manual constraint** has no weight: each one not met costs a fixed 20000 (`SOFT_CONSTRAINT_COST`) at each week it applies to, more than a game of late spread at weight 10, so it gives way only when the Hard rules leave no room for it.
-
-At equal weights, one game of late spread outweighs 1000 Rating points of total gap. A Rematch with last week's opponent is worth 200 points, and a team's back-to-back late slot is worth 50. The units roughly follow the PRD's priority order. They are not strictly lexicographic: rating difference is summed over every game of every planned week, so a large enough rating saving can outweigh one game of 7/8/9pm spread or an old Rematch.
+At equal weights, one game of late spread outweighs 1000 Rating points of total gap. A Rematch with last week's opponent is worth 200 points, and a team's back-to-back late slot is worth 50. The units roughly follow the PRD's priority order. Soft Manual constraints are the exception, chosen on 2026-12-25: their unit is large, so at weight 5 one outweighs two games of late spread and holds unless the Hard rules leave no room. The scheduler lowers the weight when a soft constraint should give way more easily. They are not strictly lexicographic: rating difference is summed over every game of every planned week, so a large enough rating saving can outweigh one game of 7/8/9pm spread or an old Rematch.
 
 ## Findings
 

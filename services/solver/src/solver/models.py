@@ -121,6 +121,14 @@ class Weights(BaseModel):
     fieldBalance: Annotated[
         int, Field(description="Balance each team's field counts.", ge=0, le=10)
     ]
+    manualConstraints: Annotated[
+        int,
+        Field(
+            description='Keep soft Manual constraints. Its unit is large, so at equal weights they hold unless the Hard rules leave no room.',
+            ge=0,
+            le=10,
+        ),
+    ]
 
 
 class Terms(BaseModel):
@@ -134,10 +142,7 @@ class Terms(BaseModel):
     consecutiveLateOrEarly: Annotated[int, Field(ge=0)]
     fieldBalance: Annotated[int, Field(ge=0)]
     manualConstraints: Annotated[
-        int,
-        Field(
-            description='The fixed cost of each soft Manual constraint not met.', ge=0
-        ),
+        int, Field(description='The cost of soft Manual constraints not met.', ge=0)
     ]
 
 

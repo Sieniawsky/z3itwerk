@@ -263,7 +263,7 @@ function ConstraintForm(props: {
       </label>
       <label>
         <input type="checkbox" name="soft" defaultChecked={rule ? !rule.hard : false} />
-        Soft (given up only when the hard rules leave no room)
+        Soft (a Soft goal, weighted by the soft manual constraints slider)
       </label>
       <button type="submit">{props.editing ? "Save constraint" : "Add constraint"}</button>
     </Form>
