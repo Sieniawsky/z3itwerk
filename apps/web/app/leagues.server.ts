@@ -1,6 +1,7 @@
-import type { Weights } from "@z3itwerk/schema";
+import type { PlayoffPin, Weights } from "@z3itwerk/schema";
 import { leagueIdFromUrl } from "@z3itwerk/scraper";
 import { leagueDefaults } from "./league-defaults";
+import { ordinal } from "./ordinal";
 import { poolFor } from "./pool.server";
 
 export type LeagueConfig = {
@@ -19,6 +20,8 @@ export type League = LeagueConfig & {
   id: string;
   /** Default Soft goal weights, which seed the Generate page's sliders. */
   weights: Weights;
+  /** Placement games of the final Playoff week fixed to a Field and Timeslot, in placement order. */
+  playoffPins: PlayoffPin[];
   /** From the latest Sync snapshot; null before the first. */
   name: string | null;
 };
@@ -63,7 +66,7 @@ export function parseLeagueForm(form: FormData): LeagueConfig | { error: string 
 
 const columns = `id::text, tuc_url AS "tucUrl", team_count AS "teamCount", field_count AS "fieldCount",
   timeslots, season_length AS "seasonLength", blowout_threshold AS "blowoutThreshold",
-  rating_window AS "ratingWindow", past, weights,
+  rating_window AS "ratingWindow", past, weights, playoff_pins AS "playoffPins",
   (SELECT league_name FROM sync_snapshots s WHERE s.league_id = leagues.id ORDER BY s.id DESC LIMIT 1) AS name`;
 
 /** Stores a league, or returns null when one with the same TUC URL exists. */
@@ -100,4 +103,58 @@ export async function findLeague(databaseUrl: string, id: string): Promise<Leagu
 
 export async function markPast(databaseUrl: string, id: string): Promise<void> {
   await poolFor(databaseUrl).query("UPDATE leagues SET past = true WHERE id = $1", [id]);
+}
+
+/** The Fields of the league's latest Sync snapshot, in name order; none before the first Sync. */
+export async function leagueFields(databaseUrl: string, leagueId: string): Promise<Array<{ tucId: string; name: string }>> {
+  const { rows } = await poolFor(databaseUrl).query<{ tucId: string; name: string }>(
+    `SELECT tuc_field_id::text AS "tucId", name FROM snapshot_fields
+     WHERE snapshot_id = (SELECT max(id) FROM sync_snapshots WHERE league_id = $1) ORDER BY name`,
+    [leagueId],
+  );
+  return rows;
+}
+
+/**
+ * Reads the Playoff pins form: one row per pin, as parallel `placement`, `field` and `timeslot` inputs, skipping
+ * blank rows. Every pin must name one of the league's fields and timeslots, and no placement or slot twice.
+ */
+export function parsePinsForm(form: FormData, league: League, fields: string[]): PlayoffPin[] | { error: string } {
+  if (!fields.length) return { error: "Sync the league first: its field names come from TUC." };
+  const column = (name: string) => form.getAll(name).map((value) => String(value).trim());
+  const [placements, fieldNames, timeslots] = [column("placement"), column("field"), column("timeslot")];
+  const pins: PlayoffPin[] = [];
+  for (const [index, placement] of placements.entries()) {
+    const field = fieldNames[index] ?? "";
+    const timeslot = timeslots[index] ?? "";
+    if (!placement && !field && !timeslot) continue;
+    if (!/^\d+$/.test(placement) || Number(placement) < 1 || Number(placement) > league.teamCount) {
+      return { error: `A pin's placement must be a whole number from 1 to ${league.teamCount}.` };
+    }
+    const place = ordinal(Number(placement));
+    if (!fields.includes(field)) {
+      return { error: `The ${place} place pin names ${field || "no field"}, which is not one of this league's fields (${fields.join(", ")}).` };
+    }
+    if (!league.timeslots.includes(timeslot)) {
+      return { error: `The ${place} place pin names ${timeslot || "no timeslot"}, which is not one of this league's timeslots.` };
+    }
+    const twin = pins.find((pin) => pin.placement === Number(placement));
+    if (twin) return { error: `Only one pin can name the ${place} place game.` };
+    const sharing = pins.find((pin) => pin.field === field && pin.timeslot === timeslot);
+    if (sharing) {
+      return { error: `The ${ordinal(sharing.placement)} and ${place} place pins both name ${field} at ${timeslot}.` };
+    }
+    pins.push({ placement: Number(placement), field, timeslot });
+  }
+  return pins.sort((a, b) => a.placement - b.placement);
+}
+
+/** Replaces the league's Playoff pins with ones parsePinsForm accepted. */
+export async function savePlayoffPins(databaseUrl: string, id: string, pins: PlayoffPin[]): Promise<void> {
+  await poolFor(databaseUrl).query("UPDATE leagues SET playoff_pins = $2 WHERE id = $1", [id, JSON.stringify(pins)]);
+}
+
+/** Stored Runs keep the weights in their problems, so this changes only what later Runs start from. */
+export async function saveDefaultWeights(databaseUrl: string, id: string, weights: Weights): Promise<void> {
+  await poolFor(databaseUrl).query("UPDATE leagues SET weights = $2 WHERE id = $1", [id, weights]);
 }

@@ -46,6 +46,25 @@ class HistoryGame(BaseModel):
     teams: Annotated[list[Team1], Field(max_length=2, min_length=2)]
 
 
+class PlayoffPin(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    placement: Annotated[
+        int,
+        Field(
+            description='The place the game decides: 1 for the 1st place game.', ge=1
+        ),
+    ]
+    field: Annotated[
+        str,
+        Field(
+            description="One of the problem's fields, by its TUC name.", min_length=1
+        ),
+    ]
+    timeslot: Annotated[str, Field(min_length=1)]
+
+
 class FieldModel(RootModel[str]):
     root: Annotated[str, Field(min_length=1)]
 
@@ -354,7 +373,13 @@ class SolveProblem(BaseModel):
     )
     schemaVersion: Literal['3']
     teams: Annotated[list[Team], Field(min_length=2)]
-    fields: Annotated[list[FieldModel], Field(min_length=1)]
+    fields: Annotated[
+        list[FieldModel],
+        Field(
+            description='Field names as TUC gives them, e.g. LAM B. Fields are equivalent except where a Playoff pin names one.',
+            min_length=1,
+        ),
+    ]
     timeslots: Annotated[
         list[Timeslot],
         Field(
@@ -389,6 +414,12 @@ class SolveProblem(BaseModel):
         ),
     ]
     weights: Weights
+    playoffPins: Annotated[
+        list[PlayoffPin] | None,
+        Field(
+            description="The League's Playoff pins, which apply only when the Target week is the final Playoff week."
+        ),
+    ] = None
     settings: SolveSettings
 
 

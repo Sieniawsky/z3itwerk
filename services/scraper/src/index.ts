@@ -8,6 +8,9 @@ export type TucCredentials = { username: string; password: string };
 
 export type SyncedTeam = { tucId: number; name: string; rating: number };
 
+/** A Field as TUC names it, e.g. LAM B. */
+export type SyncedField = { tucId: number; name: string };
+
 export type SyncedResult = {
   homeScore: number;
   awayScore: number;
@@ -31,6 +34,8 @@ export type SyncedGame = {
 export type SyncedLeague = {
   name: string;
   teams: SyncedTeam[];
+  /** Every field the league's schedule uses, in name order. */
+  fields: SyncedField[];
   games: SyncedGame[];
 };
 
@@ -83,6 +88,7 @@ export async function sync(
     });
   const schedule = load(await get(`${tuc}/leagues/schedule?league=${id}`));
   const games: SyncedGame[] = [];
+  const fields = new Map<number, string>();
   const dates: string[] = [];
   for (const row of schedule("tr").toArray()) {
     const cells = schedule(row).children();
@@ -95,12 +101,15 @@ export async function sync(
     if (!slot.length || !dates.length) continue;
     const homeTeamId = teamId(cells.eq(3).find('a[id^="teams_team_"]').attr("id"));
     const tucId = Number(new URL(slot.attr("href") ?? "", tuc).searchParams.get("game"));
+    const field = cells.eq(2).text().trim();
+    const fieldId = Number(cells.eq(2).find('a[id^="fields_field_"]').attr("id")?.replace("fields_field_", ""));
+    if (fieldId) fields.set(fieldId, field);
     games.push({
       tucId,
       week: dates.length,
       date: dates.at(-1)!,
       timeslot: startTime(slot.text()),
-      field: cells.eq(2).text().trim(),
+      field,
       homeTeamId,
       awayTeamId: teamId(cells.eq(4).find('a[id^="teams_team_"]').attr("id")),
       result: await result(cells.eq(5).text(), () => ratingPoints(get, tucId, homeTeamId)),
@@ -108,7 +117,12 @@ export async function sync(
   }
   const name = view(".leagues.view > h2").first().text().trim();
   if (!name) throw new Error("TUC's league page has no league name; its layout may have changed");
-  return { name, teams, games };
+  return {
+    name,
+    teams,
+    fields: [...fields].map(([tucId, name]) => ({ tucId, name })).sort((a, b) => a.name.localeCompare(b.name)),
+    games,
+  };
 }
 
 async function result(
