@@ -1,3 +1,4 @@
+import type { Weights } from "@z3itwerk/schema";
 import { leagueIdFromUrl } from "@z3itwerk/scraper";
 import { leagueDefaults } from "./league-defaults";
 import { poolFor } from "./pool.server";
@@ -16,6 +17,8 @@ export type LeagueConfig = {
 
 export type League = LeagueConfig & {
   id: string;
+  /** Default Soft goal weights, which seed the Generate page's sliders. */
+  weights: Weights;
   /** From the latest Sync snapshot; null before the first. */
   name: string | null;
 };
@@ -60,7 +63,7 @@ export function parseLeagueForm(form: FormData): LeagueConfig | { error: string 
 
 const columns = `id::text, tuc_url AS "tucUrl", team_count AS "teamCount", field_count AS "fieldCount",
   timeslots, season_length AS "seasonLength", blowout_threshold AS "blowoutThreshold",
-  rating_window AS "ratingWindow", past,
+  rating_window AS "ratingWindow", past, weights,
   (SELECT league_name FROM sync_snapshots s WHERE s.league_id = leagues.id ORDER BY s.id DESC LIMIT 1) AS name`;
 
 /** Stores a league, or returns null when one with the same TUC URL exists. */

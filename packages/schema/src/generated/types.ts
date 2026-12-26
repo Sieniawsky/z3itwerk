@@ -46,7 +46,7 @@ export interface HistoryGame {
  * via the `definition` "SolveProblem".
  */
 export interface SolveProblem {
-  schemaVersion: "1";
+  schemaVersion: "2";
   /**
    * @minItems 2
    */
@@ -65,8 +65,46 @@ export interface SolveProblem {
    * Every game in TUC before the Target week, played or not.
    */
   history: HistoryGame[];
+  targetWeek: number;
+  /**
+   * Weeks before the Playoff weeks. The Rolling horizon plans no further.
+   */
+  regularSeasonWeeks: number;
   ratingWindow: number;
+  weights: Weights;
   settings: SolveSettings;
+}
+/**
+ * One weight per Soft goal, 0 (ignored) to 10. The engine scales each so that equal weights roughly follow the PRD's priority order, highest first.
+ *
+ * This interface was referenced by `SolveContract`'s JSON-Schema
+ * via the `definition` "Weights".
+ */
+export interface Weights {
+  /**
+   * Balance combined 10pm+11pm counts across teams.
+   */
+  lateBalance: number;
+  /**
+   * Balance each team's counts at the timeslots before 10pm (7, 8 and 9pm).
+   */
+  timeslotBalance: number;
+  /**
+   * Keep opponents' ratings close, within the window.
+   */
+  ratingDifference: number;
+  /**
+   * Avoid Rematches this season, most of all recent ones.
+   */
+  rematches: number;
+  /**
+   * Avoid a late (10/11pm) or early (7pm) timeslot in consecutive weeks for the same team.
+   */
+  consecutiveLateOrEarly: number;
+  /**
+   * Balance each team's field counts.
+   */
+  fieldBalance: number;
 }
 /**
  * This interface was referenced by `SolveContract`'s JSON-Schema
@@ -86,18 +124,36 @@ export interface Game {
  * via the `definition` "ScheduleResult".
  */
 export interface ScheduleResult {
-  schemaVersion: "1";
+  schemaVersion: "2";
   /**
    * @minItems 1
    */
   games: [Game, ...Game[]];
+  objective: Objective;
+}
+/**
+ * The solver's weighted total over the Target week and the weeks it planned after it, and each Soft goal's share of it.
+ *
+ * This interface was referenced by `SolveContract`'s JSON-Schema
+ * via the `definition` "Objective".
+ */
+export interface Objective {
+  value: number;
+  terms: {
+    lateBalance: number;
+    timeslotBalance: number;
+    ratingDifference: number;
+    rematches: number;
+    consecutiveLateOrEarly: number;
+    fieldBalance: number;
+  };
 }
 /**
  * This interface was referenced by `SolveContract`'s JSON-Schema
  * via the `definition` "InfeasibilityReport".
  */
 export interface InfeasibilityReport {
-  schemaVersion: "1";
+  schemaVersion: "2";
   /**
    * The smallest set of conflicting rules.
    *

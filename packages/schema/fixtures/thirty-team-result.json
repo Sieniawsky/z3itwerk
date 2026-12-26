@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "1",
+  "schemaVersion": "2",
   "games": [
     {
       "field": "Field 1",
@@ -121,5 +121,16 @@
         "Team 30"
       ]
     }
-  ]
+  ],
+  "objective": {
+    "value": 750,
+    "terms": {
+      "lateBalance": 0,
+      "timeslotBalance": 0,
+      "ratingDifference": 750,
+      "rematches": 0,
+      "consecutiveLateOrEarly": 0,
+      "fieldBalance": 0
+    }
+  }
 }

@@ -13,17 +13,20 @@ function fixture(name: string): unknown {
 describe("solve schema", () => {
   it("accepts the hard-coded 30-team problem and a 15-game result", () => {
     const problem = parseSolveProblem(fixture("thirty-team-problem.json"));
-    expect(problem.schemaVersion).toBe("1");
+    expect(problem.schemaVersion).toBe("2");
     expect(problem.teams).toHaveLength(30);
     expect(problem.teams[0]).toEqual({ name: "Team 1", rating: 1400 });
     expect(problem.settings).toEqual({ timeLimitSeconds: 60, seed: 1, singleThread: false });
     expect(problem.fields).toEqual(["Field 1", "Field 2", "Field 3"]);
     expect(problem.timeslots).toEqual(["7pm", "8pm", "9pm", "10pm", "11pm"]);
+    expect(problem).toMatchObject({ targetWeek: 1, regularSeasonWeeks: 7 });
+    expect(problem.weights.lateBalance).toBe(5);
 
     const result = parseSolveResult(fixture("thirty-team-result.json"));
     if (!("games" in result)) throw new Error("expected a schedule");
-    expect(result.schemaVersion).toBe("1");
+    expect(result.schemaVersion).toBe("2");
     expect(result.games).toHaveLength(15);
+    expect(result.objective.value).toBe(750);
     expect(result.games[0]).toEqual({
       field: "Field 1",
       timeslot: "7pm",
@@ -48,14 +51,27 @@ describe("solve schema", () => {
     expect(() => parseSolveProblem(problem)).toThrow(SchemaError);
   });
 
+  it("rejects a Soft goal weight over 10", () => {
+    const problem = fixture("thirty-team-problem.json") as { weights: { rematches: number } };
+    problem.weights.rematches = 11;
+    expect(() => parseSolveProblem(problem)).toThrow(SchemaError);
+  });
+
+  it("rejects a version 1 problem, which has no weights", () => {
+    const problem = fixture("thirty-team-problem.json") as Record<string, unknown>;
+    problem.schemaVersion = "1";
+    delete problem.weights;
+    expect(() => parseSolveProblem(problem)).toThrow(SchemaError);
+  });
+
   it("accepts an infeasibility report that names the conflicting rules", () => {
     expect(
       parseSolveResult({
-        schemaVersion: "1",
+        schemaVersion: "2",
         rules: ["Every team plays once and every slot is filled"],
       }),
     ).toEqual({
-      schemaVersion: "1",
+      schemaVersion: "2",
       rules: ["Every team plays once and every slot is filled"],
     });
   });

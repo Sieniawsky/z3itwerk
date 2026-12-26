@@ -1,6 +1,13 @@
-import { parseSolveProblem, parseSolveResult, type SolveProblem, type SolveResult } from "@z3itwerk/schema";
+import {
+  parseSolveProblem,
+  parseSolveResult,
+  type SolveProblem,
+  type SolveResult,
+  type Weights,
+} from "@z3itwerk/schema";
 import type { League } from "./leagues.server";
 import { poolFor } from "./pool.server";
+import { maxWeight, softGoals } from "./soft-goals";
 
 export type RunStatus = "running" | "succeeded" | "infeasible" | "failed";
 
@@ -9,6 +16,7 @@ export type RunSettings = {
   ratingWindow: number;
   timeLimitSeconds: number;
   singleThread: boolean;
+  weights: Weights;
 };
 
 export type RunSummary = {
@@ -21,6 +29,7 @@ export type RunSummary = {
 export type Run = RunSummary & {
   snapshotId: string;
   schemaVersion: string;
+  /** As stored: a Run from before schema version 2 has no weights, and its schedule no objective (ADR-0009). */
   problem: SolveProblem;
   result: SolveResult | null;
   error: string | null;
@@ -70,7 +79,16 @@ export function parseRunForm(form: FormData, league: League, defaultTargetWeek: 
   if (timeLimitSeconds === null || timeLimitSeconds > maxTimeLimitSeconds) {
     return { error: `The timeout must be 1 to ${maxTimeLimitSeconds} seconds.` };
   }
-  return { targetWeek, ratingWindow, timeLimitSeconds, singleThread: form.get("singleThread") !== null };
+  const weights = { ...league.weights };
+  for (const [goal] of softGoals) {
+    const value = String(form.get(`weight.${goal}`) ?? "").trim();
+    if (value === "") continue;
+    if (!/^\d+$/.test(value) || Number(value) > maxWeight) {
+      return { error: `Each weight must be a whole number from 0 to ${maxWeight}.` };
+    }
+    weights[goal] = Number(value);
+  }
+  return { targetWeek, ratingWindow, timeLimitSeconds, singleThread: form.get("singleThread") !== null, weights };
 }
 
 /**
@@ -108,7 +126,7 @@ export async function createRun(
       ? seen
       : Array.from({ length: league.fieldCount }, (_, index) => `Field ${index + 1}`);
   const problem = parseSolveProblem({
-    schemaVersion: "1",
+    schemaVersion: "2",
     teams: teams.map((team) => ({ name: team.name, rating: team.rating })),
     fields,
     timeslots: league.timeslots,
@@ -120,7 +138,10 @@ export async function createRun(
         timeslot: game.timeslot,
         teams: [names.get(game.homeTeamId) ?? game.homeTeamId, names.get(game.awayTeamId) ?? game.awayTeamId],
       })),
+    targetWeek: settings.targetWeek,
+    regularSeasonWeeks: league.seasonLength - playoffWeeks,
     ratingWindow: settings.ratingWindow,
+    weights: settings.weights,
     settings: { timeLimitSeconds: settings.timeLimitSeconds, seed, singleThread: settings.singleThread },
   });
   const { rows } = await pool.query<{ id: string }>(

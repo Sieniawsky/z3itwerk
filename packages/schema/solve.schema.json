@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://z3itwerk.local/schema/solve/v1.json",
+  "$id": "https://z3itwerk.local/schema/solve/v2.json",
   "title": "SolveContract",
   "$defs": {
     "Team": {
@@ -86,12 +86,15 @@
         "fields",
         "timeslots",
         "history",
+        "targetWeek",
+        "regularSeasonWeeks",
         "ratingWindow",
+        "weights",
         "settings"
       ],
       "properties": {
         "schemaVersion": {
-          "const": "1"
+          "const": "2"
         },
         "teams": {
           "type": "array",
@@ -124,9 +127,21 @@
           },
           "description": "Every game in TUC before the Target week, played or not."
         },
+        "targetWeek": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "regularSeasonWeeks": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Weeks before the Playoff weeks. The Rolling horizon plans no further."
+        },
         "ratingWindow": {
           "type": "integer",
           "minimum": 0
+        },
+        "weights": {
+          "$ref": "#/$defs/Weights"
         },
         "settings": {
           "$ref": "#/$defs/SolveSettings"
@@ -166,11 +181,12 @@
       "additionalProperties": false,
       "required": [
         "schemaVersion",
-        "games"
+        "games",
+        "objective"
       ],
       "properties": {
         "schemaVersion": {
-          "const": "1"
+          "const": "2"
         },
         "games": {
           "type": "array",
@@ -178,6 +194,9 @@
           "items": {
             "$ref": "#/$defs/Game"
           }
+        },
+        "objective": {
+          "$ref": "#/$defs/Objective"
         }
       }
     },
@@ -190,7 +209,7 @@
       ],
       "properties": {
         "schemaVersion": {
-          "const": "1"
+          "const": "2"
         },
         "rules": {
           "type": "array",
@@ -200,6 +219,110 @@
             "minLength": 1
           },
           "description": "The smallest set of conflicting rules."
+        }
+      }
+    },
+    "Weights": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lateBalance",
+        "timeslotBalance",
+        "ratingDifference",
+        "rematches",
+        "consecutiveLateOrEarly",
+        "fieldBalance"
+      ],
+      "description": "One weight per Soft goal, 0 (ignored) to 10. The engine scales each so that equal weights roughly follow the PRD's priority order, highest first.",
+      "properties": {
+        "lateBalance": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "Balance combined 10pm+11pm counts across teams."
+        },
+        "timeslotBalance": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "Balance each team's counts at the timeslots before 10pm (7, 8 and 9pm)."
+        },
+        "ratingDifference": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "Keep opponents' ratings close, within the window."
+        },
+        "rematches": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "Avoid Rematches this season, most of all recent ones."
+        },
+        "consecutiveLateOrEarly": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "Avoid a late (10/11pm) or early (7pm) timeslot in consecutive weeks for the same team."
+        },
+        "fieldBalance": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "Balance each team's field counts."
+        }
+      }
+    },
+    "Objective": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "terms"
+      ],
+      "description": "The solver's weighted total over the Target week and the weeks it planned after it, and each Soft goal's share of it.",
+      "properties": {
+        "value": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "terms": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "lateBalance",
+            "timeslotBalance",
+            "ratingDifference",
+            "rematches",
+            "consecutiveLateOrEarly",
+            "fieldBalance"
+          ],
+          "properties": {
+            "lateBalance": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "timeslotBalance": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "ratingDifference": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "rematches": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "consecutiveLateOrEarly": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "fieldBalance": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
         }
       }
     },
