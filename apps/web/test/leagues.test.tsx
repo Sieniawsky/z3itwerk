@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { SolveProblem, SolveResult } from "@z3itwerk/schema";
 import { LoginRequired, type SyncedLeague } from "@z3itwerk/scraper";
 import { createRoutesStub } from "react-router";
@@ -536,7 +536,21 @@ function pairInOrder(problem: SolveProblem): SolveResult {
     ...slot,
     teams: [problem.teams[2 * index]!.name, problem.teams[2 * index + 1]!.name] as [string, string],
   }));
-  return { schemaVersion: "1", games: games as [(typeof games)[number], ...typeof games] };
+  return {
+    schemaVersion: "2",
+    games: games as [(typeof games)[number], ...typeof games],
+    objective: {
+      value: 1270,
+      terms: {
+        lateBalance: 1000,
+        timeslotBalance: 0,
+        ratingDifference: 250,
+        rematches: 0,
+        consecutiveLateOrEarly: 0,
+        fieldBalance: 20,
+      },
+    },
+  };
 }
 
 async function requestRun(leagueId: string, fields: Record<string, string> = {}, started: string[] = []) {
@@ -571,6 +585,15 @@ function refusal(response: unknown) {
   return response as { init: { status: number } | null; data: unknown };
 }
 
+const defaultWeights = {
+  lateBalance: 5,
+  timeslotBalance: 5,
+  ratingDifference: 5,
+  rematches: 5,
+  consecutiveLateOrEarly: 5,
+  fieldBalance: 5,
+};
+
 describe("generating a schedule", () => {
   it("targets the week after the last one in TUC, counting unplayed games as history", async () => {
     const leagueId = await newLeague();
@@ -585,7 +608,7 @@ describe("generating a schedule", () => {
     const runId = await startedRun(leagueId);
 
     const { run } = await runOf(leagueId, runId);
-    expect(run).toMatchObject({ status: "running", targetWeek: 3, schemaVersion: "1" });
+    expect(run).toMatchObject({ status: "running", targetWeek: 3, schemaVersion: "2" });
     // Week 2 is entered in TUC but not played: it still counts.
     expect(run.problem.history).toHaveLength(30);
     expect(run.problem.history[0]).toEqual({
@@ -599,6 +622,10 @@ describe("generating a schedule", () => {
       timeslots: ["19:00", "20:00", "21:00", "22:00", "23:00"],
       ratingWindow: 150,
       settings: { timeLimitSeconds: 60, seed: 1, singleThread: false },
+      targetWeek: 3,
+      // A 10-week season ends with 3 Playoff weeks, which the Rolling horizon must not plan.
+      regularSeasonWeeks: 7,
+      weights: defaultWeights,
     });
   });
 
@@ -651,7 +678,7 @@ describe("generating a schedule", () => {
     expect(await screen.findByRole("cell", { name: "Team 1 vs Team 10" })).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "LAM B" })).toBeInTheDocument();
     expect(screen.getByRole("rowheader", { name: "23:00" })).toBeInTheDocument();
-    expect(screen.getAllByRole("cell")).toHaveLength(15);
+    expect(within(screen.getByRole("table", { name: "Field by timeslot" })).getAllByRole("cell")).toHaveLength(15);
   });
 
   it("shows the infeasibility report of a run with no valid schedule", async () => {
@@ -660,7 +687,7 @@ describe("generating a schedule", () => {
     const runId = await startedRun(leagueId, { ratingWindow: "1" });
 
     await executeRun(databaseUrl, runId, async () => ({
-      schemaVersion: "1",
+      schemaVersion: "2",
       rules: ["Team 1 plays exactly once", "Rating window of 1"],
     }));
 
@@ -688,6 +715,54 @@ describe("generating a schedule", () => {
     expect((await runOf(leagueId, runId)).run).toMatchObject({
       status: "failed",
       error: "No schedule found within 60 seconds.",
+    });
+  });
+
+  it("seeds the weight sliders from the league's defaults and resets them", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    const page = await generatePage(
+      { request: get(`http://localhost/leagues/${leagueId}/generate`), params: { leagueId } },
+      deps(),
+    );
+    if (page instanceof Response) throw new Error("expected the generate page");
+    expect(page.league.weights).toEqual(defaultWeights);
+    const Stub = createRoutesStub([{ path: "/leagues/:leagueId/generate", Component: GeneratePage, loader: () => page }]);
+    render(<Stub initialEntries={[`/leagues/${leagueId}/generate`]} />);
+    const rematches = await screen.findByRole("slider", { name: /Rematches/ });
+    expect(screen.getAllByRole("slider").map((slider) => (slider as HTMLInputElement).value)).toEqual(
+      Array(6).fill("5"),
+    );
+
+    fireEvent.change(rematches, { target: { value: "7" } });
+    expect(rematches).toHaveValue("7");
+    fireEvent.click(screen.getByRole("button", { name: "Reset weights" }));
+    expect(rematches).toHaveValue("5");
+  });
+
+  it("stores the chosen weights with the run and shows them with the objective breakdown", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    const runId = await startedRun(leagueId, { "weight.rematches": "10", "weight.fieldBalance": "0" });
+    await executeRun(databaseUrl, runId, async (problem) => pairInOrder(problem));
+
+    const shown = await runOf(leagueId, runId);
+    expect(shown.run.problem.weights).toEqual({ ...defaultWeights, rematches: 10, fieldBalance: 0 });
+    const Stub = createRoutesStub([{ path: "/leagues/:leagueId/runs/:runId", Component: ReviewPage, loader: () => shown }]);
+    render(<Stub initialEntries={[`/leagues/${leagueId}/runs/${runId}`]} />);
+    const breakdown = await screen.findByRole("table", { name: "Objective value 1270" });
+    const rows = within(breakdown).getAllByRole("row").map((row) => row.textContent);
+    expect(rows).toContain("10pm + 11pm balance51000");
+    expect(rows).toContain("Rematches100");
+    expect(rows).toContain("Field balance020");
+  });
+
+  it("refuses a weight outside 0 to 10", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+
+    expect(refusal(await requestRun(leagueId, { "weight.lateBalance": "11" })).data).toEqual({
+      error: "Each weight must be a whole number from 0 to 10.",
     });
   });
 

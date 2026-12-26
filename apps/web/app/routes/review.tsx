@@ -6,6 +6,7 @@ import { findLeague } from "../leagues.server";
 import { usePollWhile } from "../poll";
 import { findRun } from "../runs.server";
 import { readAuthenticated } from "../session.server";
+import { softGoals } from "../soft-goals";
 
 type Args = { request: Request; params: { leagueId?: string; runId?: string } };
 
@@ -77,6 +78,27 @@ export default function ReviewPage() {
                   const game = games.find((game) => game.field === field && game.timeslot === timeslot);
                   return <td key={field}>{game ? `${game.teams[0]} vs ${game.teams[1]}` : ""}</td>;
                 })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+      {result && "objective" in result && result.objective ? (
+        <table>
+          <caption>Objective value {result.objective.value}</caption>
+          <thead>
+            <tr>
+              <th>Soft goal</th>
+              <th>Weight</th>
+              <th>Contribution</th>
+            </tr>
+          </thead>
+          <tbody>
+            {softGoals.map(([goal, label]) => (
+              <tr key={goal}>
+                <th scope="row">{label}</th>
+                <td>{problem.weights?.[goal]}</td>
+                <td>{result.objective.terms[goal]}</td>
               </tr>
             ))}
           </tbody>

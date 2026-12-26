@@ -6,9 +6,11 @@ export { SchemaError, parseSolveProblem, parseSolveResult } from "./validate";
 export type {
   Game,
   InfeasibilityReport,
+  Objective,
   ScheduleResult,
   SolveProblem,
   SolveResult,
+  Weights,
 } from "./generated/types";
 
 export const thirtyTeamProblem = parseSolveProblem(problemFixture);

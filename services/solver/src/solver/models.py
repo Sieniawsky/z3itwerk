@@ -54,11 +54,100 @@ class Timeslot(RootModel[str]):
     root: Annotated[str, Field(min_length=1)]
 
 
+class Game(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    field: Annotated[str, Field(min_length=1)]
+    timeslot: Annotated[str, Field(min_length=1)]
+    teams: Annotated[list[Team1], Field(max_length=2, min_length=2)]
+
+
+class Rule(RootModel[str]):
+    root: Annotated[str, Field(min_length=1)]
+
+
+class InfeasibilityReport(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    schemaVersion: Literal['2']
+    rules: Annotated[
+        list[Rule],
+        Field(description='The smallest set of conflicting rules.', min_length=1),
+    ]
+
+
+class Weights(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    lateBalance: Annotated[
+        int,
+        Field(
+            description='Balance combined 10pm+11pm counts across teams.', ge=0, le=10
+        ),
+    ]
+    timeslotBalance: Annotated[
+        int,
+        Field(
+            description="Balance each team's counts at the timeslots before 10pm (7, 8 and 9pm).",
+            ge=0,
+            le=10,
+        ),
+    ]
+    ratingDifference: Annotated[
+        int,
+        Field(
+            description="Keep opponents' ratings close, within the window.", ge=0, le=10
+        ),
+    ]
+    rematches: Annotated[
+        int,
+        Field(
+            description='Avoid Rematches this season, most of all recent ones.',
+            ge=0,
+            le=10,
+        ),
+    ]
+    consecutiveLateOrEarly: Annotated[
+        int,
+        Field(
+            description='Avoid a late (10/11pm) or early (7pm) timeslot in consecutive weeks for the same team.',
+            ge=0,
+            le=10,
+        ),
+    ]
+    fieldBalance: Annotated[
+        int, Field(description="Balance each team's field counts.", ge=0, le=10)
+    ]
+
+
+class Terms(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    lateBalance: Annotated[int, Field(ge=0)]
+    timeslotBalance: Annotated[int, Field(ge=0)]
+    ratingDifference: Annotated[int, Field(ge=0)]
+    rematches: Annotated[int, Field(ge=0)]
+    consecutiveLateOrEarly: Annotated[int, Field(ge=0)]
+    fieldBalance: Annotated[int, Field(ge=0)]
+
+
+class Objective(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    value: Annotated[int, Field(ge=0)]
+    terms: Terms
+
+
 class SolveProblem(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
-    schemaVersion: Literal['1']
+    schemaVersion: Literal['2']
     teams: Annotated[list[Team], Field(min_length=2)]
     fields: Annotated[list[FieldModel], Field(min_length=1)]
     timeslots: Annotated[
@@ -72,40 +161,26 @@ class SolveProblem(BaseModel):
         list[HistoryGame],
         Field(description='Every game in TUC before the Target week, played or not.'),
     ]
+    targetWeek: Annotated[int, Field(ge=1)]
+    regularSeasonWeeks: Annotated[
+        int,
+        Field(
+            description='Weeks before the Playoff weeks. The Rolling horizon plans no further.',
+            ge=1,
+        ),
+    ]
     ratingWindow: Annotated[int, Field(ge=0)]
+    weights: Weights
     settings: SolveSettings
-
-
-class Game(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    field: Annotated[str, Field(min_length=1)]
-    timeslot: Annotated[str, Field(min_length=1)]
-    teams: Annotated[list[Team1], Field(max_length=2, min_length=2)]
 
 
 class ScheduleResult(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
-    schemaVersion: Literal['1']
+    schemaVersion: Literal['2']
     games: Annotated[list[Game], Field(min_length=1)]
-
-
-class Rule(RootModel[str]):
-    root: Annotated[str, Field(min_length=1)]
-
-
-class InfeasibilityReport(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    schemaVersion: Literal['1']
-    rules: Annotated[
-        list[Rule],
-        Field(description='The smallest set of conflicting rules.', min_length=1),
-    ]
+    objective: Objective
 
 
 class SolveResult(RootModel[ScheduleResult | InfeasibilityReport]):

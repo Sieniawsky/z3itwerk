@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Form, Link, data, redirect, useActionData, useLoaderData } from "react-router";
 import { prepareDatabase } from "../db.server";
 import type { AppDeps } from "../deps.server";
@@ -5,6 +6,7 @@ import { productionDeps } from "../deps.server";
 import { findLeague } from "../leagues.server";
 import { createRun, failRun, latestSnapshot, listRuns, parseRunForm } from "../runs.server";
 import { readAuthenticated } from "../session.server";
+import { maxWeight, softGoals } from "../soft-goals";
 
 type Args = { request: Request; params: { leagueId?: string } };
 
@@ -52,6 +54,7 @@ const statusText = { running: "Running", succeeded: "Schedule", infeasible: "Inf
 export default function GeneratePage() {
   const { league, defaultTargetWeek, runs } = useLoaderData<typeof loader>();
   const result = useActionData<typeof action>();
+  const [weights, setWeights] = useState(league.weights);
   return (
     <main>
       <p>
@@ -76,6 +79,26 @@ export default function GeneratePage() {
             Timeout (seconds)
             <input type="number" name="timeLimitSeconds" min={1} max={600} defaultValue={60} />
           </label>
+          <fieldset>
+            <legend>Soft goal weights (0 ignores a goal)</legend>
+            {softGoals.map(([goal, label]) => (
+              <label key={goal}>
+                {label}
+                <input
+                  type="range"
+                  name={`weight.${goal}`}
+                  min={0}
+                  max={maxWeight}
+                  value={weights[goal]}
+                  onChange={(event) => setWeights({ ...weights, [goal]: Number(event.target.value) })}
+                />
+                <output>{weights[goal]}</output>
+              </label>
+            ))}
+            <button type="button" onClick={() => setWeights(league.weights)}>
+              Reset weights
+            </button>
+          </fieldset>
           <label>
             <input type="checkbox" name="singleThread" />
             Single thread (slower, but the same settings give the same schedule)
