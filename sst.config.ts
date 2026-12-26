@@ -37,6 +37,8 @@ export default $config({
       python: { container: true },
       // Up to 10 minutes of solving, then up to 1 minute shrinking an infeasibility report.
       timeout: "12 minutes",
+      // CPU scales with memory. At 1024 MB a week-1 Rolling horizon found no schedule within 10s (#10).
+      memory: "3008 MB", // this account's Lambda maximum
     });
 
     const adminPasswordHash = new aws.secretsmanager.Secret("AdminPasswordHash", {
