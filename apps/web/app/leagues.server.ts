@@ -1,6 +1,7 @@
 import type { PlayoffPin, Weights } from "@z3itwerk/schema";
 import { leagueIdFromUrl } from "@z3itwerk/scraper";
 import { leagueDefaults } from "./league-defaults";
+import { ordinal } from "./ordinal";
 import { poolFor } from "./pool.server";
 
 export type LeagueConfig = {
@@ -114,12 +115,6 @@ export async function leagueFields(databaseUrl: string, leagueId: string): Promi
   return rows;
 }
 
-/** 1 -> "1st", 22 -> "22nd", 13 -> "13th" */
-export function ordinal(n: number): string {
-  const suffix = n % 100 >= 11 && n % 100 <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] ?? "th";
-  return `${n}${suffix}`;
-}
-
 /**
  * Reads the Playoff pins form: one row per pin, as parallel `placement`, `field` and `timeslot` inputs, skipping
  * blank rows. Every pin must name one of the league's fields and timeslots, and no placement or slot twice.
@@ -154,6 +149,7 @@ export function parsePinsForm(form: FormData, league: League, fields: string[]):
   return pins.sort((a, b) => a.placement - b.placement);
 }
 
+/** Replaces the league's Playoff pins with ones parsePinsForm accepted. */
 export async function savePlayoffPins(databaseUrl: string, id: string, pins: PlayoffPin[]): Promise<void> {
   await poolFor(databaseUrl).query("UPDATE leagues SET playoff_pins = $2 WHERE id = $1", [id, JSON.stringify(pins)]);
 }

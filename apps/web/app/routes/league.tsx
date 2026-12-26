@@ -6,11 +6,11 @@ import {
   findLeague,
   leagueFields,
   markPast,
-  ordinal,
   parsePinsForm,
   saveDefaultWeights,
   savePlayoffPins,
 } from "../leagues.server";
+import { ordinal } from "../ordinal";
 import { usePollWhile } from "../poll";
 import { latestSnapshot } from "../runs.server";
 import { beginSync, finishSync, latestSync, snapshots, type SnapshotDiff } from "../sync.server";

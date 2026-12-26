@@ -103,8 +103,7 @@ export async function sync(
     const tucId = Number(new URL(slot.attr("href") ?? "", tuc).searchParams.get("game"));
     const field = cells.eq(2).text().trim();
     const fieldId = Number(cells.eq(2).find('a[id^="fields_field_"]').attr("id")?.replace("fields_field_", ""));
-    if (!fieldId) throw new Error(`TUC's schedule has no field link for "${field}"; its layout may have changed`);
-    fields.set(fieldId, field);
+    if (fieldId) fields.set(fieldId, field);
     games.push({
       tucId,
       week: dates.length,
