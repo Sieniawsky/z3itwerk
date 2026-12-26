@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "2",
+  "schemaVersion": "3",
   "teams": [
     {
       "name": "Team 1",
@@ -138,13 +138,15 @@
   "targetWeek": 1,
   "regularSeasonWeeks": 7,
   "ratingWindow": 1000,
+  "constraints": [],
   "weights": {
     "lateBalance": 5,
     "timeslotBalance": 5,
     "ratingDifference": 5,
     "rematches": 5,
     "consecutiveLateOrEarly": 5,
-    "fieldBalance": 5
+    "fieldBalance": 5,
+    "manualConstraints": 5
   },
   "settings": {
     "timeLimitSeconds": 60,

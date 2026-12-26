@@ -1,5 +1,16 @@
 /**
  * This interface was referenced by `SolveContract`'s JSON-Schema
+ * via the `definition` "ManualConstraint".
+ */
+export type ManualConstraint =
+  | UnavailableConstraint
+  | RequiredConstraint
+  | ForbiddenMatchupConstraint
+  | LockedMatchupConstraint
+  | RematchBanConstraint
+  | BackToBackConstraint;
+/**
+ * This interface was referenced by `SolveContract`'s JSON-Schema
  * via the `definition` "SolveResult".
  */
 export type SolveResult = ScheduleResult | InfeasibilityReport;
@@ -46,7 +57,7 @@ export interface HistoryGame {
  * via the `definition` "SolveProblem".
  */
 export interface SolveProblem {
-  schemaVersion: "2";
+  schemaVersion: "3";
   /**
    * @minItems 2
    */
@@ -71,8 +82,137 @@ export interface SolveProblem {
    */
   regularSeasonWeeks: number;
   ratingWindow: number;
+  /**
+   * The Manual constraints for the Target week, including rest-of-season ones from earlier weeks.
+   */
+  constraints: ManualConstraint[];
   weights: Weights;
   settings: SolveSettings;
+}
+/**
+ * The team plays at none of the timeslots.
+ *
+ * This interface was referenced by `SolveContract`'s JSON-Schema
+ * via the `definition` "UnavailableConstraint".
+ */
+export interface UnavailableConstraint {
+  type: "unavailable";
+  team: string;
+  /**
+   * @minItems 1
+   */
+  timeslots: [string, ...string[]];
+  /**
+   * Hard rule if true; otherwise a Soft goal at a fixed cost.
+   */
+  hard: boolean;
+  /**
+   * Applies to every week the Rolling horizon plans, not only the Target week.
+   */
+  restOfSeason: boolean;
+}
+/**
+ * The team plays at the timeslot.
+ *
+ * This interface was referenced by `SolveContract`'s JSON-Schema
+ * via the `definition` "RequiredConstraint".
+ */
+export interface RequiredConstraint {
+  type: "required";
+  team: string;
+  timeslot: string;
+  /**
+   * Hard rule if true; otherwise a Soft goal at a fixed cost.
+   */
+  hard: boolean;
+  /**
+   * Applies to every week the Rolling horizon plans, not only the Target week.
+   */
+  restOfSeason: boolean;
+}
+/**
+ * The two teams do not play each other.
+ *
+ * This interface was referenced by `SolveContract`'s JSON-Schema
+ * via the `definition` "ForbiddenMatchupConstraint".
+ */
+export interface ForbiddenMatchupConstraint {
+  type: "forbiddenMatchup";
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  teams: [string, string];
+  /**
+   * Hard rule if true; otherwise a Soft goal at a fixed cost.
+   */
+  hard: boolean;
+  /**
+   * Applies to every week the Rolling horizon plans, not only the Target week.
+   */
+  restOfSeason: boolean;
+}
+/**
+ * The two teams play each other.
+ *
+ * This interface was referenced by `SolveContract`'s JSON-Schema
+ * via the `definition` "LockedMatchupConstraint".
+ */
+export interface LockedMatchupConstraint {
+  type: "lockedMatchup";
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  teams: [string, string];
+  /**
+   * Hard rule if true; otherwise a Soft goal at a fixed cost.
+   */
+  hard: boolean;
+  /**
+   * Applies to every week the Rolling horizon plans, not only the Target week.
+   */
+  restOfSeason: boolean;
+}
+/**
+ * No two teams meet again within this many weeks of their last meeting.
+ *
+ * This interface was referenced by `SolveContract`'s JSON-Schema
+ * via the `definition` "RematchBanConstraint".
+ */
+export interface RematchBanConstraint {
+  type: "rematchBan";
+  weeks: number;
+  /**
+   * Hard rule if true; otherwise a Soft goal at a fixed cost.
+   */
+  hard: boolean;
+  /**
+   * Applies to every week the Rolling horizon plans, not only the Target week.
+   */
+  restOfSeason: boolean;
+}
+/**
+ * The two teams play different opponents in consecutive timeslots, on any field.
+ *
+ * This interface was referenced by `SolveContract`'s JSON-Schema
+ * via the `definition` "BackToBackConstraint".
+ */
+export interface BackToBackConstraint {
+  type: "backToBack";
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  teams: [string, string];
+  /**
+   * Hard rule if true; otherwise a Soft goal at a fixed cost.
+   */
+  hard: boolean;
+  /**
+   * Applies to every week the Rolling horizon plans, not only the Target week.
+   */
+  restOfSeason: boolean;
 }
 /**
  * One weight per Soft goal, 0 (ignored) to 10. The engine scales each so that equal weights roughly follow the PRD's priority order, highest first.
@@ -105,6 +245,10 @@ export interface Weights {
    * Balance each team's field counts.
    */
   fieldBalance: number;
+  /**
+   * Keep soft Manual constraints. Its unit is large, so at equal weights they hold unless the Hard rules leave no room.
+   */
+  manualConstraints: number;
 }
 /**
  * This interface was referenced by `SolveContract`'s JSON-Schema
@@ -124,12 +268,14 @@ export interface Game {
  * via the `definition` "ScheduleResult".
  */
 export interface ScheduleResult {
-  schemaVersion: "2";
+  schemaVersion: "3";
   /**
    * @minItems 1
    */
   games: [Game, ...Game[]];
   objective: Objective;
+  score: ScheduleScore;
+  diagnostics: Diagnostics;
 }
 /**
  * The solver's weighted total over the Target week and the weeks it planned after it, and each Soft goal's share of it.
@@ -146,18 +292,89 @@ export interface Objective {
     rematches: number;
     consecutiveLateOrEarly: number;
     fieldBalance: number;
+    /**
+     * The cost of soft Manual constraints not met.
+     */
+    manualConstraints: number;
   };
+}
+/**
+ * 0-100, from fixed reference weights that no Run's settings change (ADR-0008).
+ *
+ * This interface was referenced by `SolveContract`'s JSON-Schema
+ * via the `definition` "ScheduleScore".
+ */
+export interface ScheduleScore {
+  value: number;
+  subScores: {
+    lateBalance: number;
+    timeslotBalance: number;
+    ratingCloseness: number;
+    rematches: number;
+    fieldBalance: number;
+  };
+}
+/**
+ * This interface was referenced by `SolveContract`'s JSON-Schema
+ * via the `definition` "Diagnostics".
+ */
+export interface Diagnostics {
+  ratingGaps: {
+    mean: number;
+    max: number;
+    min: number;
+  };
+  /**
+   * Each team's season games at each timeslot, this week included, in timeslot order.
+   */
+  timeslotCounts: {
+    team: string;
+    counts: number[];
+  }[];
+  rematches: number;
+  expectedBlowouts: number;
+  /**
+   * The Explanation report: template-generated statements, never AI-generated.
+   */
+  explanation: string[];
 }
 /**
  * This interface was referenced by `SolveContract`'s JSON-Schema
  * via the `definition` "InfeasibilityReport".
  */
 export interface InfeasibilityReport {
-  schemaVersion: "2";
+  schemaVersion: "3";
   /**
    * The smallest set of conflicting rules.
    *
    * @minItems 1
    */
   rules: [string, ...string[]];
+}
+/**
+ * Scores any Schedule for the problem's Target week: a Run's, a hand edit or TUC's own.
+ *
+ * This interface was referenced by `SolveContract`'s JSON-Schema
+ * via the `definition` "ScoreRequest".
+ */
+export interface ScoreRequest {
+  schemaVersion: "3";
+  problem: SolveProblem;
+  /**
+   * @minItems 1
+   */
+  games: [Game, ...Game[]];
+}
+/**
+ * This interface was referenced by `SolveContract`'s JSON-Schema
+ * via the `definition` "ScoreResult".
+ */
+export interface ScoreResult {
+  schemaVersion: "3";
+  score: ScheduleScore;
+  diagnostics: Diagnostics;
+  /**
+   * Every Hard rule the Schedule breaks, hard Manual constraints included.
+   */
+  brokenRules: string[];
 }

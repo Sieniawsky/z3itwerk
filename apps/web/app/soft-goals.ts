@@ -8,6 +8,7 @@ export const softGoals: Array<[keyof Weights, string]> = [
   ["rematches", "Rematches"],
   ["consecutiveLateOrEarly", "Late or early in consecutive weeks"],
   ["fieldBalance", "Field balance"],
+  ["manualConstraints", "Soft manual constraints"],
 ];
 
 export const maxWeight = 10;

@@ -71,7 +71,7 @@ class InfeasibilityReport(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
-    schemaVersion: Literal['2']
+    schemaVersion: Literal['3']
     rules: Annotated[
         list[Rule],
         Field(description='The smallest set of conflicting rules.', min_length=1),
@@ -121,6 +121,14 @@ class Weights(BaseModel):
     fieldBalance: Annotated[
         int, Field(description="Balance each team's field counts.", ge=0, le=10)
     ]
+    manualConstraints: Annotated[
+        int,
+        Field(
+            description='Keep soft Manual constraints. Its unit is large, so at equal weights they hold unless the Hard rules leave no room.',
+            ge=0,
+            le=10,
+        ),
+    ]
 
 
 class Terms(BaseModel):
@@ -133,6 +141,9 @@ class Terms(BaseModel):
     rematches: Annotated[int, Field(ge=0)]
     consecutiveLateOrEarly: Annotated[int, Field(ge=0)]
     fieldBalance: Annotated[int, Field(ge=0)]
+    manualConstraints: Annotated[
+        int, Field(description='The cost of soft Manual constraints not met.', ge=0)
+    ]
 
 
 class Objective(BaseModel):
@@ -143,11 +154,205 @@ class Objective(BaseModel):
     terms: Terms
 
 
+class UnavailableConstraint(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['unavailable']
+    team: Annotated[str, Field(min_length=1)]
+    timeslots: Annotated[list[Timeslot], Field(min_length=1)]
+    hard: Annotated[
+        bool,
+        Field(description='Hard rule if true; otherwise a Soft goal at a fixed cost.'),
+    ]
+    restOfSeason: Annotated[
+        bool,
+        Field(
+            description='Applies to every week the Rolling horizon plans, not only the Target week.'
+        ),
+    ]
+
+
+class RequiredConstraint(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['required']
+    team: Annotated[str, Field(min_length=1)]
+    timeslot: Annotated[str, Field(min_length=1)]
+    hard: Annotated[
+        bool,
+        Field(description='Hard rule if true; otherwise a Soft goal at a fixed cost.'),
+    ]
+    restOfSeason: Annotated[
+        bool,
+        Field(
+            description='Applies to every week the Rolling horizon plans, not only the Target week.'
+        ),
+    ]
+
+
+class ForbiddenMatchupConstraint(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['forbiddenMatchup']
+    teams: Annotated[list[Team1], Field(max_length=2, min_length=2)]
+    hard: Annotated[
+        bool,
+        Field(description='Hard rule if true; otherwise a Soft goal at a fixed cost.'),
+    ]
+    restOfSeason: Annotated[
+        bool,
+        Field(
+            description='Applies to every week the Rolling horizon plans, not only the Target week.'
+        ),
+    ]
+
+
+class LockedMatchupConstraint(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['lockedMatchup']
+    teams: Annotated[list[Team1], Field(max_length=2, min_length=2)]
+    hard: Annotated[
+        bool,
+        Field(description='Hard rule if true; otherwise a Soft goal at a fixed cost.'),
+    ]
+    restOfSeason: Annotated[
+        bool,
+        Field(
+            description='Applies to every week the Rolling horizon plans, not only the Target week.'
+        ),
+    ]
+
+
+class RematchBanConstraint(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['rematchBan']
+    weeks: Annotated[int, Field(ge=1)]
+    hard: Annotated[
+        bool,
+        Field(description='Hard rule if true; otherwise a Soft goal at a fixed cost.'),
+    ]
+    restOfSeason: Annotated[
+        bool,
+        Field(
+            description='Applies to every week the Rolling horizon plans, not only the Target week.'
+        ),
+    ]
+
+
+class BackToBackConstraint(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['backToBack']
+    teams: Annotated[list[Team1], Field(max_length=2, min_length=2)]
+    hard: Annotated[
+        bool,
+        Field(description='Hard rule if true; otherwise a Soft goal at a fixed cost.'),
+    ]
+    restOfSeason: Annotated[
+        bool,
+        Field(
+            description='Applies to every week the Rolling horizon plans, not only the Target week.'
+        ),
+    ]
+
+
+class SubScores(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    lateBalance: Annotated[float, Field(ge=0.0, le=100.0)]
+    timeslotBalance: Annotated[float, Field(ge=0.0, le=100.0)]
+    ratingCloseness: Annotated[float, Field(ge=0.0, le=100.0)]
+    rematches: Annotated[float, Field(ge=0.0, le=100.0)]
+    fieldBalance: Annotated[float, Field(ge=0.0, le=100.0)]
+
+
+class ScheduleScore(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    value: Annotated[float, Field(ge=0.0, le=100.0)]
+    subScores: SubScores
+
+
+class RatingGaps(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    mean: Annotated[float, Field(ge=0.0)]
+    max: Annotated[int, Field(ge=0)]
+    min: Annotated[int, Field(ge=0)]
+
+
+class Count(RootModel[int]):
+    root: Annotated[int, Field(ge=0)]
+
+
+class TimeslotCount(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    team: Annotated[str, Field(min_length=1)]
+    counts: list[Count]
+
+
+class ExplanationItem(RootModel[str]):
+    root: Annotated[str, Field(min_length=1)]
+
+
+class Diagnostics(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    ratingGaps: RatingGaps
+    timeslotCounts: Annotated[
+        list[TimeslotCount],
+        Field(
+            description="Each team's season games at each timeslot, this week included, in timeslot order."
+        ),
+    ]
+    rematches: Annotated[int, Field(ge=0)]
+    expectedBlowouts: Annotated[int, Field(ge=0)]
+    explanation: Annotated[
+        list[ExplanationItem],
+        Field(
+            description='The Explanation report: template-generated statements, never AI-generated.'
+        ),
+    ]
+
+
+class BrokenRule(RootModel[str]):
+    root: Annotated[str, Field(min_length=1)]
+
+
+class ScoreResult(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    schemaVersion: Literal['3']
+    score: ScheduleScore
+    diagnostics: Diagnostics
+    brokenRules: Annotated[
+        list[BrokenRule],
+        Field(
+            description='Every Hard rule the Schedule breaks, hard Manual constraints included.'
+        ),
+    ]
+
+
 class SolveProblem(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
-    schemaVersion: Literal['2']
+    schemaVersion: Literal['3']
     teams: Annotated[list[Team], Field(min_length=2)]
     fields: Annotated[list[FieldModel], Field(min_length=1)]
     timeslots: Annotated[
@@ -170,6 +375,19 @@ class SolveProblem(BaseModel):
         ),
     ]
     ratingWindow: Annotated[int, Field(ge=0)]
+    constraints: Annotated[
+        list[
+            UnavailableConstraint
+            | RequiredConstraint
+            | ForbiddenMatchupConstraint
+            | LockedMatchupConstraint
+            | RematchBanConstraint
+            | BackToBackConstraint
+        ],
+        Field(
+            description='The Manual constraints for the Target week, including rest-of-season ones from earlier weeks.'
+        ),
+    ]
     weights: Weights
     settings: SolveSettings
 
@@ -178,10 +396,21 @@ class ScheduleResult(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
-    schemaVersion: Literal['2']
+    schemaVersion: Literal['3']
     games: Annotated[list[Game], Field(min_length=1)]
     objective: Objective
+    score: ScheduleScore
+    diagnostics: Diagnostics
 
 
 class SolveResult(RootModel[ScheduleResult | InfeasibilityReport]):
     root: ScheduleResult | InfeasibilityReport
+
+
+class ScoreRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    schemaVersion: Literal['3']
+    problem: SolveProblem
+    games: Annotated[list[Game], Field(min_length=1)]

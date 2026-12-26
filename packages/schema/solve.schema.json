@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://z3itwerk.local/schema/solve/v2.json",
+  "$id": "https://z3itwerk.local/schema/solve/v3.json",
   "title": "SolveContract",
   "$defs": {
     "Team": {
@@ -89,12 +89,13 @@
         "targetWeek",
         "regularSeasonWeeks",
         "ratingWindow",
+        "constraints",
         "weights",
         "settings"
       ],
       "properties": {
         "schemaVersion": {
-          "const": "2"
+          "const": "3"
         },
         "teams": {
           "type": "array",
@@ -140,6 +141,13 @@
           "type": "integer",
           "minimum": 0
         },
+        "constraints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ManualConstraint"
+          },
+          "description": "The Manual constraints for the Target week, including rest-of-season ones from earlier weeks."
+        },
         "weights": {
           "$ref": "#/$defs/Weights"
         },
@@ -182,11 +190,13 @@
       "required": [
         "schemaVersion",
         "games",
-        "objective"
+        "objective",
+        "score",
+        "diagnostics"
       ],
       "properties": {
         "schemaVersion": {
-          "const": "2"
+          "const": "3"
         },
         "games": {
           "type": "array",
@@ -197,6 +207,12 @@
         },
         "objective": {
           "$ref": "#/$defs/Objective"
+        },
+        "score": {
+          "$ref": "#/$defs/ScheduleScore"
+        },
+        "diagnostics": {
+          "$ref": "#/$defs/Diagnostics"
         }
       }
     },
@@ -209,7 +225,7 @@
       ],
       "properties": {
         "schemaVersion": {
-          "const": "2"
+          "const": "3"
         },
         "rules": {
           "type": "array",
@@ -231,7 +247,8 @@
         "ratingDifference",
         "rematches",
         "consecutiveLateOrEarly",
-        "fieldBalance"
+        "fieldBalance",
+        "manualConstraints"
       ],
       "description": "One weight per Soft goal, 0 (ignored) to 10. The engine scales each so that equal weights roughly follow the PRD's priority order, highest first.",
       "properties": {
@@ -270,6 +287,12 @@
           "minimum": 0,
           "maximum": 10,
           "description": "Balance each team's field counts."
+        },
+        "manualConstraints": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "Keep soft Manual constraints. Its unit is large, so at equal weights they hold unless the Hard rules leave no room."
         }
       }
     },
@@ -295,7 +318,8 @@
             "ratingDifference",
             "rematches",
             "consecutiveLateOrEarly",
-            "fieldBalance"
+            "fieldBalance",
+            "manualConstraints"
           ],
           "properties": {
             "lateBalance": {
@@ -321,6 +345,11 @@
             "fieldBalance": {
               "type": "integer",
               "minimum": 0
+            },
+            "manualConstraints": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The cost of soft Manual constraints not met."
             }
           }
         }
@@ -335,6 +364,410 @@
           "$ref": "#/$defs/InfeasibilityReport"
         }
       ]
+    },
+    "UnavailableConstraint": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The team plays at none of the timeslots.",
+      "required": [
+        "type",
+        "team",
+        "timeslots",
+        "hard",
+        "restOfSeason"
+      ],
+      "properties": {
+        "type": {
+          "const": "unavailable"
+        },
+        "team": {
+          "type": "string",
+          "minLength": 1
+        },
+        "timeslots": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "hard": {
+          "type": "boolean",
+          "description": "Hard rule if true; otherwise a Soft goal at a fixed cost."
+        },
+        "restOfSeason": {
+          "type": "boolean",
+          "description": "Applies to every week the Rolling horizon plans, not only the Target week."
+        }
+      }
+    },
+    "RequiredConstraint": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The team plays at the timeslot.",
+      "required": [
+        "type",
+        "team",
+        "timeslot",
+        "hard",
+        "restOfSeason"
+      ],
+      "properties": {
+        "type": {
+          "const": "required"
+        },
+        "team": {
+          "type": "string",
+          "minLength": 1
+        },
+        "timeslot": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hard": {
+          "type": "boolean",
+          "description": "Hard rule if true; otherwise a Soft goal at a fixed cost."
+        },
+        "restOfSeason": {
+          "type": "boolean",
+          "description": "Applies to every week the Rolling horizon plans, not only the Target week."
+        }
+      }
+    },
+    "ForbiddenMatchupConstraint": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The two teams do not play each other.",
+      "required": [
+        "type",
+        "teams",
+        "hard",
+        "restOfSeason"
+      ],
+      "properties": {
+        "type": {
+          "const": "forbiddenMatchup"
+        },
+        "teams": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "hard": {
+          "type": "boolean",
+          "description": "Hard rule if true; otherwise a Soft goal at a fixed cost."
+        },
+        "restOfSeason": {
+          "type": "boolean",
+          "description": "Applies to every week the Rolling horizon plans, not only the Target week."
+        }
+      }
+    },
+    "LockedMatchupConstraint": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The two teams play each other.",
+      "required": [
+        "type",
+        "teams",
+        "hard",
+        "restOfSeason"
+      ],
+      "properties": {
+        "type": {
+          "const": "lockedMatchup"
+        },
+        "teams": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "hard": {
+          "type": "boolean",
+          "description": "Hard rule if true; otherwise a Soft goal at a fixed cost."
+        },
+        "restOfSeason": {
+          "type": "boolean",
+          "description": "Applies to every week the Rolling horizon plans, not only the Target week."
+        }
+      }
+    },
+    "RematchBanConstraint": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "No two teams meet again within this many weeks of their last meeting.",
+      "required": [
+        "type",
+        "weeks",
+        "hard",
+        "restOfSeason"
+      ],
+      "properties": {
+        "type": {
+          "const": "rematchBan"
+        },
+        "weeks": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "hard": {
+          "type": "boolean",
+          "description": "Hard rule if true; otherwise a Soft goal at a fixed cost."
+        },
+        "restOfSeason": {
+          "type": "boolean",
+          "description": "Applies to every week the Rolling horizon plans, not only the Target week."
+        }
+      }
+    },
+    "BackToBackConstraint": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The two teams play different opponents in consecutive timeslots, on any field.",
+      "required": [
+        "type",
+        "teams",
+        "hard",
+        "restOfSeason"
+      ],
+      "properties": {
+        "type": {
+          "const": "backToBack"
+        },
+        "teams": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "hard": {
+          "type": "boolean",
+          "description": "Hard rule if true; otherwise a Soft goal at a fixed cost."
+        },
+        "restOfSeason": {
+          "type": "boolean",
+          "description": "Applies to every week the Rolling horizon plans, not only the Target week."
+        }
+      }
+    },
+    "ManualConstraint": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/UnavailableConstraint"
+        },
+        {
+          "$ref": "#/$defs/RequiredConstraint"
+        },
+        {
+          "$ref": "#/$defs/ForbiddenMatchupConstraint"
+        },
+        {
+          "$ref": "#/$defs/LockedMatchupConstraint"
+        },
+        {
+          "$ref": "#/$defs/RematchBanConstraint"
+        },
+        {
+          "$ref": "#/$defs/BackToBackConstraint"
+        }
+      ]
+    },
+    "ScheduleScore": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "subScores"
+      ],
+      "description": "0-100, from fixed reference weights that no Run's settings change (ADR-0008).",
+      "properties": {
+        "value": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "subScores": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "lateBalance",
+            "timeslotBalance",
+            "ratingCloseness",
+            "rematches",
+            "fieldBalance"
+          ],
+          "properties": {
+            "lateBalance": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "timeslotBalance": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "ratingCloseness": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "rematches": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "fieldBalance": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            }
+          }
+        }
+      }
+    },
+    "Diagnostics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ratingGaps",
+        "timeslotCounts",
+        "rematches",
+        "expectedBlowouts",
+        "explanation"
+      ],
+      "properties": {
+        "ratingGaps": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mean",
+            "max",
+            "min"
+          ],
+          "properties": {
+            "mean": {
+              "type": "number",
+              "minimum": 0
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "min": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "timeslotCounts": {
+          "type": "array",
+          "description": "Each team's season games at each timeslot, this week included, in timeslot order.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "team",
+              "counts"
+            ],
+            "properties": {
+              "team": {
+                "type": "string",
+                "minLength": 1
+              },
+              "counts": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        },
+        "rematches": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "expectedBlowouts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "explanation": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The Explanation report: template-generated statements, never AI-generated."
+        }
+      }
+    },
+    "ScoreRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "problem",
+        "games"
+      ],
+      "description": "Scores any Schedule for the problem's Target week: a Run's, a hand edit or TUC's own.",
+      "properties": {
+        "schemaVersion": {
+          "const": "3"
+        },
+        "problem": {
+          "$ref": "#/$defs/SolveProblem"
+        },
+        "games": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/Game"
+          }
+        }
+      }
+    },
+    "ScoreResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "score",
+        "diagnostics",
+        "brokenRules"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": "3"
+        },
+        "score": {
+          "$ref": "#/$defs/ScheduleScore"
+        },
+        "diagnostics": {
+          "$ref": "#/$defs/Diagnostics"
+        },
+        "brokenRules": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Every Hard rule the Schedule breaks, hard Manual constraints included."
+        }
+      }
     }
   }
 }

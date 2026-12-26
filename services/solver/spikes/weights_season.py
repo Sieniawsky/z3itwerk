@@ -29,9 +29,9 @@ def season(weights, seed, weeks, window, limit, k=32.0):
     history, gaps = [], []
     for week in range(1, weeks + 1):
         problem = {
-            "schemaVersion": "2", "teams": [{"name": n, "rating": round(r)} for n, r in zip(names, ratings)],
+            "schemaVersion": "3", "teams": [{"name": n, "rating": round(r)} for n, r in zip(names, ratings)],
             "fields": FIELDS, "timeslots": TIMESLOTS, "history": history, "targetWeek": week,
-            "regularSeasonWeeks": weeks, "ratingWindow": window, "weights": weights,
+            "regularSeasonWeeks": weeks, "ratingWindow": window, "constraints": [], "weights": {**weights, "manualConstraints": 5},
             "settings": {"timeLimitSeconds": limit, "seed": 1, "singleThread": False},
         }
         result = solve(problem)

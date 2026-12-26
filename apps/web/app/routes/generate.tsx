@@ -1,10 +1,18 @@
+import type { ManualConstraint } from "@z3itwerk/schema";
 import { useState } from "react";
 import { Form, Link, data, redirect, useActionData, useLoaderData } from "react-router";
 import { prepareDatabase } from "../db.server";
 import type { AppDeps } from "../deps.server";
 import { productionDeps } from "../deps.server";
+import {
+  listConstraints,
+  parseConstraintForm,
+  removeConstraint,
+  saveConstraint,
+  snapshotTeamNames,
+} from "../constraints.server";
 import { findLeague } from "../leagues.server";
-import { createRun, failRun, latestSnapshot, listRuns, parseRunForm } from "../runs.server";
+import { createRun, failRun, latestSnapshot, listRuns, parseRunForm, playoffWeeks } from "../runs.server";
 import { readAuthenticated } from "../session.server";
 import { maxWeight, softGoals } from "../soft-goals";
 
@@ -20,10 +28,15 @@ export async function loader(args: Args, deps?: AppDeps) {
   const league = await findLeague(resolved.databaseUrl, args.params.leagueId ?? "");
   if (!league) throw data("League not found", { status: 404 });
   const snapshot = await latestSnapshot(resolved.databaseUrl, league.id);
+  const constraints = await listConstraints(resolved.databaseUrl, league.id);
+  const edit = new URL(args.request.url).searchParams.get("edit");
   return {
     league,
     defaultTargetWeek: snapshot?.defaultTargetWeek ?? null,
     runs: await listRuns(resolved.databaseUrl, league.id),
+    teams: snapshot ? await snapshotTeamNames(resolved.databaseUrl, snapshot.id) : [],
+    constraints,
+    editing: constraints.find((constraint) => constraint.id === edit) ?? null,
   };
 }
 
@@ -37,7 +50,25 @@ export async function action(args: Args, deps?: AppDeps) {
   if (league.past) return data({ error: pastLeague }, { status: 403 });
   const snapshot = await latestSnapshot(resolved.databaseUrl, league.id);
   if (!snapshot) return data({ error: notSynced }, { status: 400 });
-  const settings = parseRunForm(await args.request.formData(), league, snapshot.defaultTargetWeek);
+  const form = await args.request.formData();
+  const intent = form.get("intent");
+  if (intent === "saveConstraint" || intent === "removeConstraint") {
+    const id = String(form.get("id") ?? "");
+    if ((id !== "" || intent === "removeConstraint") && !/^\d+$/.test(id)) {
+      return data({ error: "No such constraint." }, { status: 400 });
+    }
+    if (intent === "removeConstraint") {
+      await removeConstraint(resolved.databaseUrl, league.id, id);
+    } else {
+      const teams = await snapshotTeamNames(resolved.databaseUrl, snapshot.id);
+      const lastWeek = league.seasonLength - playoffWeeks;
+      const parsed = parseConstraintForm(form, teams, league.timeslots, snapshot.defaultTargetWeek, lastWeek);
+      if ("error" in parsed) return data(parsed, { status: 400 });
+      await saveConstraint(resolved.databaseUrl, league.id, id || null, parsed.week, parsed.rule);
+    }
+    return redirect(`/leagues/${league.id}/generate`);
+  }
+  const settings = parseRunForm(form, league, snapshot.defaultTargetWeek);
   if ("error" in settings) return data(settings, { status: 400 });
   const runId = await createRun(resolved.databaseUrl, league, snapshot.id, settings);
   try {
@@ -52,7 +83,7 @@ export async function action(args: Args, deps?: AppDeps) {
 const statusText = { running: "Running", succeeded: "Schedule", infeasible: "Infeasible", failed: "Failed" } as const;
 
 export default function GeneratePage() {
-  const { league, defaultTargetWeek, runs } = useLoaderData<typeof loader>();
+  const { league, defaultTargetWeek, runs, teams, constraints, editing } = useLoaderData<typeof loader>();
   const result = useActionData<typeof action>();
   const [weights, setWeights] = useState(league.weights);
   return (
@@ -108,6 +139,36 @@ export default function GeneratePage() {
       )}
       {result && "error" in result ? <p role="alert">{result.error}</p> : null}
 
+      {!league.past && defaultTargetWeek !== null ? (
+        <section>
+          <h2>Manual constraints</h2>
+          {constraints.length ? (
+            <ul aria-label="Manual constraints">
+              {constraints.map((constraint) => (
+                <li key={constraint.id}>
+                  Week {constraint.week}: {constraint.description}{" "}
+                  <Link to={`/leagues/${league.id}/generate?edit=${constraint.id}`}>Edit</Link>
+                  <Form method="post" style={{ display: "inline" }}>
+                    <input type="hidden" name="intent" value="removeConstraint" />
+                    <input type="hidden" name="id" value={constraint.id} />
+                    <button type="submit">Remove</button>
+                  </Form>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>No manual constraints.</p>
+          )}
+          <ConstraintForm
+            key={editing?.id ?? "new"}
+            editing={editing}
+            teams={teams}
+            timeslots={league.timeslots}
+            defaultWeek={defaultTargetWeek}
+          />
+        </section>
+      ) : null}
+
       <h2>Runs</h2>
       {runs.length ? (
         <ul>
@@ -123,5 +184,88 @@ export default function GeneratePage() {
         <p>No runs yet.</p>
       )}
     </main>
+  );
+}
+
+const kindLabels = [
+  ["unavailable", "Team unavailable at timeslots"],
+  ["required", "Team required at a timeslot"],
+  ["forbiddenMatchup", "Forbidden matchup"],
+  ["lockedMatchup", "Locked matchup"],
+  ["rematchBan", "Rematch ban within N weeks"],
+  ["backToBack", "Back-to-back pair"],
+] as const;
+
+/** Adds a Manual constraint, or edits the one given. Each kind uses only the fields it needs. */
+function ConstraintForm(props: {
+  editing: { id: string; week: number; rule: ManualConstraint } | null;
+  teams: string[];
+  timeslots: string[];
+  defaultWeek: number;
+}) {
+  const rule = props.editing?.rule;
+  const team = rule && "team" in rule ? rule.team : rule && "teams" in rule ? rule.teams[0] : "";
+  const other = rule && "teams" in rule ? rule.teams[1] : "";
+  const chosen = rule?.type === "unavailable" ? rule.timeslots : rule?.type === "required" ? [rule.timeslot] : [];
+  const teamOptions = props.teams.map((name) => (
+    <option key={name} value={name}>
+      {name}
+    </option>
+  ));
+  return (
+    <Form method="post">
+      <input type="hidden" name="intent" value="saveConstraint" />
+      {props.editing ? <input type="hidden" name="id" value={props.editing.id} /> : null}
+      <label>
+        Kind
+        <select name="type" defaultValue={rule?.type ?? "unavailable"}>
+          {kindLabels.map(([kind, label]) => (
+            <option key={kind} value={kind}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Week
+        <input type="number" name="week" min={1} defaultValue={props.editing?.week ?? props.defaultWeek} />
+      </label>
+      <label>
+        Team
+        <select name="teamA" defaultValue={team}>
+          <option value="">—</option>
+          {teamOptions}
+        </select>
+      </label>
+      <label>
+        Second team (matchups and back-to-back pairs)
+        <select name="teamB" defaultValue={other}>
+          <option value="">—</option>
+          {teamOptions}
+        </select>
+      </label>
+      <fieldset>
+        <legend>Timeslots (unavailable: any; required: one)</legend>
+        {props.timeslots.map((slot) => (
+          <label key={slot}>
+            <input type="checkbox" name="timeslot" value={slot} defaultChecked={chosen.includes(slot)} />
+            {slot}
+          </label>
+        ))}
+      </fieldset>
+      <label>
+        Weeks (rematch ban)
+        <input type="number" name="weeks" min={1} defaultValue={rule?.type === "rematchBan" ? rule.weeks : ""} />
+      </label>
+      <label>
+        <input type="checkbox" name="restOfSeason" defaultChecked={rule?.restOfSeason ?? false} />
+        Rest of season
+      </label>
+      <label>
+        <input type="checkbox" name="soft" defaultChecked={rule ? !rule.hard : false} />
+        Soft (a Soft goal, weighted by the soft manual constraints slider)
+      </label>
+      <button type="submit">{props.editing ? "Save constraint" : "Add constraint"}</button>
+    </Form>
   );
 }
