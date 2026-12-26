@@ -278,13 +278,19 @@ METRICS = {
 
 @pytest.mark.parametrize("goal", METRICS)
 def test_raising_a_soft_goals_weight_improves_its_metric(goal):
-    # The other goals are off, so each goal is measured alone. Rematches need a rival: with nothing else on, the first
-    # schedule found may avoid them anyway, while Rating difference pulls towards last week's opponents.
-    # Single thread makes both schedules reproducible.
-    rival = {"rematches": {"ratingDifference": 5}}.get(goal, {})
+    # The other goals are off, so each goal is measured alone. With nothing else on, the first schedule found may
+    # already meet a goal, so two goals get a rival that pulls the other way: Rating difference pulls towards last
+    # week's opponents, and late balance pulls last week's 11pm teams into 10pm. Field balance is placed after the
+    # main solve, so its history makes the in-order placement it falls back to at weight 0 clearly worse.
+    rival = {"rematches": {"ratingDifference": 5}, "consecutiveLateOrEarly": {"lateBalance": 1}}.get(goal, {})
+    history = four_played_weeks()
+    if goal == "fieldBalance":
+        for game in history:  # only Teams 1 and 2, whose game comes first in its timeslot, have played on Field 1
+            if game["field"] == "Field 1" and "Team 1" not in game["teams"]:
+                game["field"] = "Field 2"
 
     def scheduled(weight: int) -> tuple[dict, list[dict]]:
-        problem = league([1500 + 10 * i for i in range(30)], 100, four_played_weeks(), week=5)
+        problem = league([1500 + 10 * i for i in range(30)], 100, history, week=5)
         problem["weights"] = {**{other: 0 for other in WEIGHTS}, **rival, goal: weight}
         problem["settings"] = {**SETTINGS, "singleThread": True}
         result = solve(problem)
