@@ -112,11 +112,14 @@ def test_the_rolling_horizon_keeps_every_week_of_a_widely_spread_season_feasible
     assert dead_end is None
     counts = eleven_pm_counts(league(ratings, window), history)
     assert sorted(Counter(counts.values()).items()) == [(2, 24), (3, 6)], "exactly six teams get a third 11pm game"
-    # The greedy control dead-ended at week 5 for every seed tried (50-70 point windows).
-    greedy, greedy_dead_end = play_season(ratings, window, 11, rolling_horizon=False)
-    assert greedy_dead_end is not None or late_spread(league(ratings, window), greedy) > late_spread(
-        league(ratings, window), history
-    ), "without the Rolling horizon the same season dead-ends or ends with worse late-slot balance"
+
+
+def test_without_the_rolling_horizon_the_same_seasons_dead_end():
+    # The greedy control for the test above. Which near-equal week the solver picks decides whether a greedy season
+    # survives, so one seed can be lucky (once on CI); locally all 8 runs across seeds 0-3 dead-ended.
+    dead_ends = [play_season(spread_ratings(seed), 60, 11, rolling_horizon=False)[1] for seed in range(4)]
+
+    assert sum(week is not None for week in dead_ends) >= 2, dead_ends
 
 
 @pytest.mark.parametrize(("regular_weeks", "planned_week_5"), [(4, False), (10, True)])
