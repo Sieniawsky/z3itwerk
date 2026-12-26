@@ -1,10 +1,12 @@
-import { Link, data, redirect, useLoaderData } from "react-router";
+import { Heading, Table, Text } from "@radix-ui/themes";
+import { data, redirect, useLoaderData } from "react-router";
 import { prepareDatabase } from "../db.server";
 import type { AppDeps } from "../deps.server";
 import { productionDeps } from "../deps.server";
 import { fairness } from "../fairness.server";
 import { findLeague } from "../leagues.server";
 import { readAuthenticated } from "../session.server";
+import { Panel } from "../shell";
 
 type Args = { request: Request; params: { leagueId?: string } };
 
@@ -19,67 +21,95 @@ export async function loader(args: Args, deps?: AppDeps) {
 }
 
 export default function FairnessPage() {
-  const { league, leagueName, teams } = useLoaderData<typeof loader>();
+  const { league, teams } = useLoaderData<typeof loader>();
   const fields = [...new Set(teams.flatMap((team) => Object.keys(team.fields)))].sort();
+  const ratings = teams.flatMap((team) => team.history.map((point) => point.rating));
+  const range = { min: Math.min(...ratings), max: Math.max(...ratings) };
   return (
-    <main>
-      <p>
-        <Link to={`/leagues/${league.id}`}>{leagueName ?? league.tucUrl}</Link>
-      </p>
-      <h1>Fairness</h1>
+    <>
+      <Heading as="h1" size="8" mb="4">
+        Fairness
+      </Heading>
       {teams.length ? (
-        <>
-          <p>
-            Blowouts are games won by {league.blowoutThreshold} or more. Rating history is rebuilt from each
-            game's rating points; a team marked * has a scored game without rating points, so its history is the
-            ratings captured at each sync.
-          </p>
-          <table>
-            <thead>
-              <tr>
-                <th>Team</th>
+        <Panel title="Per team">
+          <Text as="p" size="2" color="gray" mb="3">
+            Blowouts are games won by {league.blowoutThreshold} or more. Rating history is rebuilt from each game's rating
+            points; a team marked * has a scored game without rating points, so its history is the ratings captured at
+            each sync.
+          </Text>
+          <Table.Root size="1" className="dense sticky">
+            <Table.Header>
+              <Table.Row>
+                <Table.ColumnHeaderCell>Team</Table.ColumnHeaderCell>
                 {league.timeslots.map((timeslot) => (
-                  <th key={timeslot}>{timeslot}</th>
+                  <Table.ColumnHeaderCell key={timeslot}>{timeslot}</Table.ColumnHeaderCell>
                 ))}
                 {fields.map((field) => (
-                  <th key={field}>{field}</th>
+                  <Table.ColumnHeaderCell key={field}>{field}</Table.ColumnHeaderCell>
                 ))}
-                <th>Rematches</th>
-                <th>Blowouts</th>
-                <th>Rating history</th>
-              </tr>
-            </thead>
-            <tbody>
+                <Table.ColumnHeaderCell>Rematches</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell>Blowouts</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell>Rating history</Table.ColumnHeaderCell>
+              </Table.Row>
+            </Table.Header>
+            <Table.Body>
               {teams.map((team) => (
-                <tr key={team.tucId}>
-                  <td>
+                <Table.Row key={team.tucId}>
+                  <Table.Cell>
                     {team.name}
                     {team.historySource === "sync snapshots" ? " *" : null}
-                  </td>
+                  </Table.Cell>
                   {league.timeslots.map((timeslot) => (
-                    <td key={timeslot}>{team.timeslots[timeslot] ?? 0}</td>
+                    <Table.Cell key={timeslot} data-zero={!team.timeslots[timeslot] || undefined}>
+                      {team.timeslots[timeslot] ?? 0}
+                    </Table.Cell>
                   ))}
                   {fields.map((field) => (
-                    <td key={field}>{team.fields[field] ?? 0}</td>
+                    <Table.Cell key={field} data-zero={!team.fields[field] || undefined}>
+                      {team.fields[field] ?? 0}
+                    </Table.Cell>
                   ))}
-                  <td>{team.rematches.map((rematch) => `${rematch.opponent} ×${rematch.games}`).join(", ") || "None"}</td>
-                  <td>
+                  <Table.Cell>
+                    {team.rematches.map((rematch) => `${rematch.opponent} ×${rematch.games}`).join(", ") || "None"}
+                  </Table.Cell>
+                  <Table.Cell>
                     {team.blowouts} of {team.scoredGames}
                     {team.scoredGames ? ` (${Math.round((100 * team.blowouts) / team.scoredGames)}%)` : null}
-                  </td>
-                  <td>
-                    {team.history
-                      .map((point) => `${point.week === 0 ? "Start" : `W${point.week}`} ${point.rating}`)
-                      .join(" → ")}
-                  </td>
-                </tr>
+                  </Table.Cell>
+                  <Table.Cell>
+                    <Sparkline history={team.history} range={range} />
+                  </Table.Cell>
+                </Table.Row>
               ))}
-            </tbody>
-          </table>
-        </>
+            </Table.Body>
+          </Table.Root>
+        </Panel>
       ) : (
-        <p>Sync the league to see its fairness.</p>
+        <Text as="p" color="gray">
+          Sync the league to see its fairness.
+        </Text>
       )}
-    </main>
+    </>
+  );
+}
+
+/** A team's ratings week by week, on the league-wide scale so lines compare across rows; the numbers are its label. */
+function Sparkline(props: { history: Array<{ week: number; rating: number }>; range: { min: number; max: number } }) {
+  const { history, range } = props;
+  const label = history.map((point) => `${point.week === 0 ? "Start" : `W${point.week}`} ${point.rating}`).join(" → ");
+  const [width, height] = [96, 22];
+  const x = (index: number) => (history.length > 1 ? (index / (history.length - 1)) * (width - 4) + 2 : width / 2);
+  const y = (rating: number) =>
+    range.max > range.min ? height - 2 - ((rating - range.min) / (range.max - range.min)) * (height - 4) : height / 2;
+  const points = history.map((point, index) => `${x(index)},${y(point.rating)}`).join(" ");
+  const last = history.at(-1);
+  return (
+    <span className="spark" title={label}>
+      <svg width={width} height={height} role="img" aria-label={label}>
+        <polyline points={points} />
+        {last ? <circle cx={x(history.length - 1)} cy={y(last.rating)} r={2} /> : null}
+      </svg>
+      <span className="meter">{last?.rating}</span>
+    </span>
   );
 }

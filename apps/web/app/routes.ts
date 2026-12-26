@@ -3,6 +3,8 @@ import { type RouteConfig, index, route } from "@react-router/dev/routes";
 export default [
   index("routes/home.tsx"),
   route("login", "routes/login.tsx"),
+  route("logout", "routes/logout.ts"),
+  route("warm", "routes/warm.ts"),
   route("leagues", "routes/leagues.tsx"),
   // Every page under a league is scoped to it, with the league switcher above.
   route("leagues/:leagueId", "routes/league-layout.tsx", [

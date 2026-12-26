@@ -1,11 +1,12 @@
+import { Button, Callout, Checkbox, Flex, Grid, Heading, Text, TextField } from "@radix-ui/themes";
 import { Form, data, redirect, useActionData, useLoaderData } from "react-router";
 import { prepareDatabase } from "../db.server";
 import type { AppDeps } from "../deps.server";
 import { productionDeps } from "../deps.server";
 import { leagueDefaults } from "../league-defaults";
-import { LeagueSwitcher } from "../league-switcher";
 import { addLeague, listLeagues, parseLeagueForm } from "../leagues.server";
 import { readAuthenticated } from "../session.server";
+import { Field, Panel, Shell } from "../shell";
 
 export async function loader(args: { request: Request }, deps?: AppDeps) {
   const resolved = deps ?? (await productionDeps());
@@ -29,46 +30,53 @@ export default function LeaguesPage() {
   const { leagues } = useLoaderData<typeof loader>();
   const result = useActionData<typeof action>();
   return (
-    <main>
-      <h1>Leagues</h1>
-      <LeagueSwitcher leagues={leagues} />
-      <h2>Add a league</h2>
-      <Form method="post">
-        <label>
-          TUC league URL
-          <input type="url" name="tucUrl" required />
-        </label>
-        <label>
-          Season length (weeks)
-          <input type="number" name="seasonLength" min={1} required />
-        </label>
-        <label>
-          Teams
-          <input type="number" name="teamCount" min={2} defaultValue={leagueDefaults.teamCount} />
-        </label>
-        <label>
-          Fields
-          <input type="number" name="fieldCount" min={1} defaultValue={leagueDefaults.fieldCount} />
-        </label>
-        <label>
-          Timeslots
-          <input name="timeslots" defaultValue={leagueDefaults.timeslots.join(", ")} />
-        </label>
-        <label>
-          Blowout threshold (points)
-          <input type="number" name="blowoutThreshold" min={1} defaultValue={leagueDefaults.blowoutThreshold} />
-        </label>
-        <label>
-          Default rating window
-          <input type="number" name="ratingWindow" min={1} defaultValue={leagueDefaults.ratingWindow} />
-        </label>
-        <label>
-          <input type="checkbox" name="past" />
-          Past league (completed: view only, never scheduled)
-        </label>
-        <button type="submit">Add league</button>
-      </Form>
-      {result && "error" in result ? <p role="alert">{result.error}</p> : null}
-    </main>
+    <Shell leagues={leagues}>
+      <Heading as="h1" size="8" mb="2">
+        Leagues
+      </Heading>
+      <Text as="p" color="gray" mb="5">
+        {leagues.length ? "Pick a league from the list, or add another from TUC." : "No leagues yet. Add one from TUC."}
+        <span className="cursor" aria-hidden />
+      </Text>
+      <Panel title="Add a league">
+        <Form method="post">
+          <Grid columns={{ initial: "1", sm: "2" }} gap="4">
+            <Field label="TUC league URL" wide>
+              <TextField.Root type="url" name="tucUrl" required />
+            </Field>
+            <Field label="Season length (weeks)">
+              <TextField.Root type="number" name="seasonLength" min={1} required />
+            </Field>
+            <Field label="Teams">
+              <TextField.Root type="number" name="teamCount" min={2} defaultValue={leagueDefaults.teamCount} />
+            </Field>
+            <Field label="Fields">
+              <TextField.Root type="number" name="fieldCount" min={1} defaultValue={leagueDefaults.fieldCount} />
+            </Field>
+            <Field label="Timeslots">
+              <TextField.Root name="timeslots" defaultValue={leagueDefaults.timeslots.join(", ")} />
+            </Field>
+            <Field label="Blowout threshold (points)">
+              <TextField.Root type="number" name="blowoutThreshold" min={1} defaultValue={leagueDefaults.blowoutThreshold} />
+            </Field>
+            <Field label="Default rating window">
+              <TextField.Root type="number" name="ratingWindow" min={1} defaultValue={leagueDefaults.ratingWindow} />
+            </Field>
+          </Grid>
+          <Text as="label" size="2" mt="4" className="check">
+            <Checkbox name="past" />
+            Past league (completed: view only, never scheduled)
+          </Text>
+          {result && "error" in result ? (
+            <Callout.Root color="red" role="alert" mt="4">
+              <Callout.Text>{result.error}</Callout.Text>
+            </Callout.Root>
+          ) : null}
+          <Flex mt="4">
+            <Button type="submit">Add league</Button>
+          </Flex>
+        </Form>
+      </Panel>
+    </Shell>
   );
 }

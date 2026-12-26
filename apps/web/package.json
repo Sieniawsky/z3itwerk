@@ -15,6 +15,9 @@
   "dependencies": {
     "@aws-sdk/client-lambda": "^3.940.0",
     "@aws-sdk/client-secrets-manager": "^3.940.0",
+    "@fontsource/ibm-plex-mono": "^6.0.0",
+    "@fontsource/vt323": "^6.0.0",
+    "@radix-ui/themes": "^3.3.0",
     "@react-router/node": "^7.9.5",
     "@react-router/serve": "^7.9.5",
     "@z3itwerk/schema": "workspace:*",

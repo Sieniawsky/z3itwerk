@@ -1,4 +1,5 @@
-import { Form, Link, data, redirect, useActionData, useLoaderData } from "react-router";
+import { AlertDialog, Button, Callout, DataList, Flex, Grid, Heading, Link as Anchor, Table, Text, TextField } from "@radix-ui/themes";
+import { Form, data, redirect, useActionData, useLoaderData } from "react-router";
 import { prepareDatabase } from "../db.server";
 import type { AppDeps } from "../deps.server";
 import { productionDeps } from "../deps.server";
@@ -15,6 +16,7 @@ import { usePollWhile } from "../poll";
 import { latestSnapshot } from "../runs.server";
 import { beginSync, finishSync, latestSync, snapshots, type SnapshotDiff } from "../sync.server";
 import { readAuthenticated } from "../session.server";
+import { Panel } from "../shell";
 import { maxWeight, readWeights, softGoals } from "../soft-goals";
 
 type Args = { request: Request; params: { leagueId?: string } };
@@ -101,170 +103,228 @@ export default function LeaguePage() {
   usePollWhile(running);
 
   return (
-    <main>
-      <p>
-        <Link to="/leagues">Leagues</Link>
-      </p>
-      <h1>{snapshots[0]?.leagueName ?? league.tucUrl}</h1>
-      {league.past ? <p>Past league: read-only. Schedules, fairness and scores can be viewed, but not generated.</p> : null}
-      {result && "error" in result ? <p role="alert">{result.error}</p> : null}
-      <dl>
-        <dt>TUC</dt>
-        <dd>
-          <a href={league.tucUrl}>{league.tucUrl}</a>
-        </dd>
-        <dt>Teams</dt>
-        <dd>{league.teamCount}</dd>
-        <dt>Fields</dt>
-        <dd>{fieldNames.length ? fieldNames.join(", ") : league.fieldCount}</dd>
-        <dt>Timeslots</dt>
-        <dd>{league.timeslots.join(", ")}</dd>
-        <dt>Season length</dt>
-        <dd>{league.seasonLength} weeks</dd>
-        <dt>Blowout threshold</dt>
-        <dd>{league.blowoutThreshold} points</dd>
-        <dt>Default rating window</dt>
-        <dd>{league.ratingWindow}</dd>
-      </dl>
-
-      <p>
-        <Link to={`/leagues/${league.id}/fairness`}>Fairness</Link>
-        {league.past ? null : (
-          <>
-            {" · "}
-            <Link to={`/leagues/${league.id}/generate`}>Generate</Link>
-          </>
-        )}
-      </p>
-      {league.past ? null : (
-        <Form method="post">
-          <input type="hidden" name="intent" value="markPast" />
-          <button type="submit">Mark as past</button>
-        </Form>
-      )}
-
-      <h2>Default Soft goal weights</h2>
-      <Form method="post">
-        <input type="hidden" name="intent" value="saveWeights" />
-        {/* key: a save remounts the inputs with the stored values. */}
-        <fieldset disabled={league.past} key={JSON.stringify(league.weights)}>
-          <legend>Where Generate's sliders start, 0 to {maxWeight} (0 ignores a goal)</legend>
-          {softGoals.map(([goal, label]) => (
-            <p key={goal}>
-              <label htmlFor={`weight-${goal}`}>{label}</label>{" "}
-              <input
-                id={`weight-${goal}`}
-                type="number"
-                name={`weight.${goal}`}
-                min={0}
-                max={maxWeight}
-                step={1}
-                required
-                defaultValue={league.weights[goal]}
-              />
-            </p>
-          ))}
-          <button type="submit">Save weights</button>
-        </fieldset>
-      </Form>
-
-      <h2>Playoff pins</h2>
-      <p>Each pin fixes a placement game of the final playoff week to a field and timeslot.</p>
-      {fieldNames.length ? null : <p>Sync the league to edit its pins: field names come from TUC.</p>}
-      <Form method="post">
-        <input type="hidden" name="intent" value="savePins" />
-        <fieldset disabled={league.past || !fieldNames.length} key={JSON.stringify(league.playoffPins)}>
-          <table>
-            <thead>
-              <tr>
-                <th>Placement game</th>
-                <th>Field</th>
-                <th>Timeslot</th>
-              </tr>
-            </thead>
-            <tbody>
-              {/* The last, blank row adds a pin; blanking a row removes its pin. */}
-              {[...league.playoffPins, { placement: "", field: "", timeslot: "" }].map((pin, index) => (
-                <tr key={index}>
-                  <td>
-                    <input
-                      type="number"
-                      name="placement"
-                      min={1}
-                      max={league.teamCount}
-                      aria-label={typeof pin.placement === "number" ? `${ordinal(pin.placement)} place game` : "New pin's placement"}
-                      defaultValue={pin.placement}
-                    />
-                  </td>
-                  <td>
-                    <select name="field" aria-label="Field" defaultValue={pin.field}>
-                      <option value="" />
-                      {[...new Set([...fieldNames, ...(pin.field ? [pin.field] : [])])].map((name) => (
-                        <option key={name}>{name}</option>
-                      ))}
-                    </select>
-                  </td>
-                  <td>
-                    <select name="timeslot" aria-label="Timeslot" defaultValue={pin.timeslot}>
-                      <option value="" />
-                      {league.timeslots.map((slot) => (
-                        <option key={slot}>{slot}</option>
-                      ))}
-                    </select>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <button type="submit">Save pins</button>
-        </fieldset>
-      </Form>
-
-      <h2>Sync</h2>
-      {league.past && snapshots.length ? null : (
-        <Form method="post">
-          <button type="submit" disabled={running}>
-            Sync from TUC
-          </button>
-        </Form>
-      )}
-      {latestSync ? (
-        <p role="status">
-          {statusText[latestSync.status]}
-          {latestSync.finishedAt ? ` Finished ${new Date(latestSync.finishedAt).toLocaleString()}.` : null}
-          {latestSync.status === "failed" && latestSync.error ? ` ${latestSync.error}` : null}
-        </p>
-      ) : (
-        <p role="status">Not synced yet.</p>
-      )}
-
-      <h2>Sync snapshots</h2>
-      {snapshots.length ? (
-        <table>
-          <thead>
-            <tr>
-              <th>Captured</th>
-              <th>Teams</th>
-              <th>Games</th>
-              <th>Played</th>
-              <th>Changes since previous</th>
-            </tr>
-          </thead>
-          <tbody>
-            {snapshots.map((snapshot) => (
-              <tr key={snapshot.id}>
-                <td>{new Date(snapshot.capturedAt).toLocaleString()}</td>
-                <td>{snapshot.teamCount}</td>
-                <td>{snapshot.gameCount}</td>
-                <td>{snapshot.playedCount}</td>
-                <td>{snapshot.diff ? describeDiff(snapshot.diff) : "First snapshot"}</td>
-              </tr>
+    <>
+      <Heading as="h1" size="8" mb="4">
+        Overview
+      </Heading>
+      {league.past ? (
+        <Callout.Root color="gray" mb="4">
+          <Callout.Text>Past league: read-only. Schedules, fairness and scores can be viewed, but not generated.</Callout.Text>
+        </Callout.Root>
+      ) : null}
+      {result && "error" in result ? (
+        <Callout.Root color="red" role="alert" mb="4">
+          <Callout.Text>{result.error}</Callout.Text>
+        </Callout.Root>
+      ) : null}
+      <Grid columns={{ initial: "1", md: "2" }} gap="5">
+        <Panel title="League">
+          <DataList.Root>
+            <DataList.Item>
+              <DataList.Label>TUC</DataList.Label>
+              <DataList.Value>
+                <Anchor href={league.tucUrl} className="break">
+                  {league.tucUrl}
+                </Anchor>
+              </DataList.Value>
+            </DataList.Item>
+            {(
+              [
+                ["Teams", league.teamCount],
+                ["Fields", fieldNames.length ? fieldNames.join(", ") : league.fieldCount],
+                ["Timeslots", league.timeslots.join(", ")],
+                ["Season length", `${league.seasonLength} weeks`],
+                ["Blowout threshold", `${league.blowoutThreshold} points`],
+                ["Default rating window", league.ratingWindow],
+              ] as const
+            ).map(([label, value]) => (
+              <DataList.Item key={label}>
+                <DataList.Label>{label}</DataList.Label>
+                <DataList.Value>{value}</DataList.Value>
+              </DataList.Item>
             ))}
-          </tbody>
-        </table>
-      ) : (
-        <p>No snapshots yet.</p>
-      )}
-    </main>
+          </DataList.Root>
+          {league.past ? null : (
+            <AlertDialog.Root>
+              <AlertDialog.Trigger>
+                <Button variant="outline" color="red" mt="4">
+                  Mark as past
+                </Button>
+              </AlertDialog.Trigger>
+              <AlertDialog.Content maxWidth="28rem">
+                <AlertDialog.Title>Mark as past?</AlertDialog.Title>
+                <AlertDialog.Description>
+                  A past league is read-only for good: no more Generate, pins or weights.
+                </AlertDialog.Description>
+                <Flex gap="3" mt="4" justify="end">
+                  <AlertDialog.Cancel>
+                    <Button variant="soft" color="gray">
+                      Cancel
+                    </Button>
+                  </AlertDialog.Cancel>
+                  <Form method="post">
+                    <input type="hidden" name="intent" value="markPast" />
+                    <Button type="submit" color="red">
+                      Yes, mark as past
+                    </Button>
+                  </Form>
+                </Flex>
+              </AlertDialog.Content>
+            </AlertDialog.Root>
+          )}
+        </Panel>
+
+        <Panel title="Sync">
+          {latestSync ? (
+            <Text as="p" role="status" className={running ? "blink" : undefined}>
+              {statusText[latestSync.status]}
+              {latestSync.finishedAt ? ` Finished ${new Date(latestSync.finishedAt).toLocaleString()}.` : null}
+              {latestSync.status === "failed" && latestSync.error ? ` ${latestSync.error}` : null}
+            </Text>
+          ) : (
+            <Text as="p" role="status">
+              Not synced yet.
+            </Text>
+          )}
+          {league.past && snapshots.length ? null : (
+            <Form method="post">
+              <Button type="submit" disabled={running} mt="4">
+                Sync from TUC
+              </Button>
+            </Form>
+          )}
+        </Panel>
+
+        <Panel title="Default Soft goal weights">
+          <Form method="post">
+            <input type="hidden" name="intent" value="saveWeights" />
+            {/* key: a save remounts the inputs with the stored values. */}
+            <fieldset disabled={league.past} key={JSON.stringify(league.weights)}>
+              <legend>
+                <Text size="2" color="gray">
+                  Where Generate's sliders start, 0 to {maxWeight} (0 ignores a goal)
+                </Text>
+              </legend>
+              <Grid columns="1fr 5rem" gapX="3" gapY="2" align="center" mt="2">
+                {softGoals.map(([goal, label]) => (
+                  <div key={goal} className="contents">
+                    <label htmlFor={`weight-${goal}`}>
+                      <Text size="2">{label}</Text>
+                    </label>
+                    <TextField.Root
+                      id={`weight-${goal}`}
+                      type="number"
+                      name={`weight.${goal}`}
+                      min={0}
+                      max={maxWeight}
+                      step={1}
+                      required
+                      defaultValue={league.weights[goal]}
+                    />
+                  </div>
+                ))}
+              </Grid>
+              <Button type="submit" mt="4">
+                Save weights
+              </Button>
+            </fieldset>
+          </Form>
+        </Panel>
+
+        <Panel title="Playoff pins">
+          <Text as="p" size="2" color="gray">
+            Each pin fixes a placement game of the final playoff week to a field and timeslot.
+          </Text>
+          {fieldNames.length ? null : (
+            <Text as="p" size="2" color="amber">
+              Sync the league to edit its pins: field names come from TUC.
+            </Text>
+          )}
+          <Form method="post">
+            <input type="hidden" name="intent" value="savePins" />
+            <fieldset disabled={league.past || !fieldNames.length} key={JSON.stringify(league.playoffPins)}>
+              <Table.Root size="1" mt="2">
+                <Table.Header>
+                  <Table.Row>
+                    <Table.ColumnHeaderCell>Placement game</Table.ColumnHeaderCell>
+                    <Table.ColumnHeaderCell>Field</Table.ColumnHeaderCell>
+                    <Table.ColumnHeaderCell>Timeslot</Table.ColumnHeaderCell>
+                  </Table.Row>
+                </Table.Header>
+                <Table.Body>
+                  {/* The last, blank row adds a pin; blanking a row removes its pin. */}
+                  {[...league.playoffPins, { placement: "", field: "", timeslot: "" }].map((pin, index) => (
+                    <Table.Row key={index}>
+                      <Table.Cell>
+                        <TextField.Root
+                          type="number"
+                          name="placement"
+                          min={1}
+                          max={league.teamCount}
+                          aria-label={
+                            typeof pin.placement === "number" ? `${ordinal(pin.placement)} place game` : "New pin's placement"
+                          }
+                          defaultValue={pin.placement}
+                        />
+                      </Table.Cell>
+                      <Table.Cell>
+                        <select className="select" name="field" aria-label="Field" defaultValue={pin.field}>
+                          <option value="" />
+                          {[...new Set([...fieldNames, ...(pin.field ? [pin.field] : [])])].map((name) => (
+                            <option key={name}>{name}</option>
+                          ))}
+                        </select>
+                      </Table.Cell>
+                      <Table.Cell>
+                        <select className="select" name="timeslot" aria-label="Timeslot" defaultValue={pin.timeslot}>
+                          <option value="" />
+                          {league.timeslots.map((slot) => (
+                            <option key={slot}>{slot}</option>
+                          ))}
+                        </select>
+                      </Table.Cell>
+                    </Table.Row>
+                  ))}
+                </Table.Body>
+              </Table.Root>
+              <Button type="submit" mt="4">
+                Save pins
+              </Button>
+            </fieldset>
+          </Form>
+        </Panel>
+      </Grid>
+
+      <Panel title="Sync snapshots" className="panel-spaced">
+        {snapshots.length ? (
+          <Table.Root size="1">
+            <Table.Header>
+              <Table.Row>
+                <Table.ColumnHeaderCell>Captured</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell>Teams</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell>Games</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell>Played</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell>Changes since previous</Table.ColumnHeaderCell>
+              </Table.Row>
+            </Table.Header>
+            <Table.Body>
+              {snapshots.map((snapshot) => (
+                <Table.Row key={snapshot.id}>
+                  <Table.Cell>{new Date(snapshot.capturedAt).toLocaleString()}</Table.Cell>
+                  <Table.Cell>{snapshot.teamCount}</Table.Cell>
+                  <Table.Cell>{snapshot.gameCount}</Table.Cell>
+                  <Table.Cell>{snapshot.playedCount}</Table.Cell>
+                  <Table.Cell>{snapshot.diff ? describeDiff(snapshot.diff) : "First snapshot"}</Table.Cell>
+                </Table.Row>
+              ))}
+            </Table.Body>
+          </Table.Root>
+        ) : (
+          <Text as="p" color="gray">
+            No snapshots yet.
+          </Text>
+        )}
+      </Panel>
+    </>
   );
 }

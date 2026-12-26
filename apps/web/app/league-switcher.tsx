@@ -11,8 +11,8 @@ export function LeagueSwitcher({ leagues, currentId }: { leagues: League[]; curr
     if (!listed.length) return null;
     return (
       <>
-        <h2>{title}</h2>
-        <ul>
+        <h2 className="nav-heading">{title}</h2>
+        <ul className="league-list">
           {listed.map((league) => (
             <li key={league.id}>
               <Link
