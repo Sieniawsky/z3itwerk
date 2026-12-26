@@ -7,10 +7,10 @@ const ajv = new Ajv2020({ allErrors: true, strict: true });
 ajv.addSchema(schema);
 
 const validateProblem = mustCompile<SolveProblem>(
-  "https://z3itwerk.local/schema/solve/v2.json#/$defs/SolveProblem",
+  "https://z3itwerk.local/schema/solve/v3.json#/$defs/SolveProblem",
 );
 const validateResult = mustCompile<SolveResult>(
-  "https://z3itwerk.local/schema/solve/v2.json#/$defs/SolveResult",
+  "https://z3itwerk.local/schema/solve/v3.json#/$defs/SolveResult",
 );
 
 export class SchemaError extends Error {

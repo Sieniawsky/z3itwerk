@@ -13,7 +13,7 @@ function fixture(name: string): unknown {
 describe("solve schema", () => {
   it("accepts the hard-coded 30-team problem and a 15-game result", () => {
     const problem = parseSolveProblem(fixture("thirty-team-problem.json"));
-    expect(problem.schemaVersion).toBe("2");
+    expect(problem.schemaVersion).toBe("3");
     expect(problem.teams).toHaveLength(30);
     expect(problem.teams[0]).toEqual({ name: "Team 1", rating: 1400 });
     expect(problem.settings).toEqual({ timeLimitSeconds: 60, seed: 1, singleThread: false });
@@ -24,9 +24,11 @@ describe("solve schema", () => {
 
     const result = parseSolveResult(fixture("thirty-team-result.json"));
     if (!("games" in result)) throw new Error("expected a schedule");
-    expect(result.schemaVersion).toBe("2");
+    expect(result.schemaVersion).toBe("3");
     expect(result.games).toHaveLength(15);
     expect(result.objective.value).toBe(750);
+    expect(result.score.value).toBeGreaterThan(0);
+    expect(result.diagnostics.explanation[0]).toMatch(/the largest gap this week/);
     expect(result.games[0]).toEqual({
       field: "Field 1",
       timeslot: "7pm",
@@ -57,6 +59,33 @@ describe("solve schema", () => {
     expect(() => parseSolveProblem(problem)).toThrow(SchemaError);
   });
 
+  it("accepts each kind of Manual constraint", () => {
+    const problem = fixture("thirty-team-problem.json") as Record<string, unknown>;
+    const scope = { hard: true, restOfSeason: false };
+    problem.constraints = [
+      { type: "unavailable", team: "Team 1", timeslots: ["7pm", "8pm"], ...scope },
+      { type: "required", team: "Team 2", timeslot: "11pm", ...scope },
+      { type: "forbiddenMatchup", teams: ["Team 1", "Team 2"], ...scope },
+      { type: "lockedMatchup", teams: ["Team 3", "Team 4"], ...scope },
+      { type: "rematchBan", weeks: 3, ...scope },
+      { type: "backToBack", teams: ["Team 5", "Team 6"], hard: false, restOfSeason: true },
+    ];
+    expect(parseSolveProblem(problem).constraints).toHaveLength(6);
+  });
+
+  it("rejects a Manual constraint missing what its kind needs", () => {
+    const problem = fixture("thirty-team-problem.json") as Record<string, unknown>;
+    problem.constraints = [{ type: "lockedMatchup", teams: ["Team 3"], hard: true, restOfSeason: false }];
+    expect(() => parseSolveProblem(problem)).toThrow(SchemaError);
+  });
+
+  it("rejects a version 2 problem, which has no Manual constraints", () => {
+    const problem = fixture("thirty-team-problem.json") as Record<string, unknown>;
+    problem.schemaVersion = "2";
+    delete problem.constraints;
+    expect(() => parseSolveProblem(problem)).toThrow(SchemaError);
+  });
+
   it("rejects a version 1 problem, which has no weights", () => {
     const problem = fixture("thirty-team-problem.json") as Record<string, unknown>;
     problem.schemaVersion = "1";
@@ -67,11 +96,11 @@ describe("solve schema", () => {
   it("accepts an infeasibility report that names the conflicting rules", () => {
     expect(
       parseSolveResult({
-        schemaVersion: "2",
+        schemaVersion: "3",
         rules: ["Every team plays once and every slot is filled"],
       }),
     ).toEqual({
-      schemaVersion: "2",
+      schemaVersion: "3",
       rules: ["Every team plays once and every slot is filled"],
     });
   });

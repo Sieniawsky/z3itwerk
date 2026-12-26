@@ -8,6 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from solver.models import SolveResult, Weights
+from solver.score import score
 from solver.solve import solve, solver_for
 
 FIXTURES = Path(__file__).resolve().parents[3] / "packages" / "schema" / "fixtures"
@@ -26,7 +27,7 @@ def league(
     ratings: list[int], window: int, history: list[dict] | None = None, week: int = 1, regular_weeks: int = 10
 ) -> dict:
     return {
-        "schemaVersion": "2",
+        "schemaVersion": "3",
         "teams": [{"name": f"Team {i + 1}", "rating": r} for i, r in enumerate(ratings)],
         "fields": FIELDS,
         "timeslots": TIMESLOTS,
@@ -34,6 +35,7 @@ def league(
         "targetWeek": week,
         "regularSeasonWeeks": regular_weeks,
         "ratingWindow": window,
+        "constraints": [],
         "weights": WEIGHTS,
         "settings": SETTINGS,
     }
@@ -141,7 +143,7 @@ def test_the_horizon_stops_at_the_end_of_the_regular_season(regular_weeks, plann
     result = solve(problem)
 
     if planned_week_5:
-        assert result == {"schemaVersion": "2", "rules": ["11pm balance", "Rating window of 50"]}
+        assert result == {"schemaVersion": "3", "rules": ["11pm balance", "Rating window of 50"]}
     else:
         assert_hard_rules(problem, result)
 
@@ -170,7 +172,7 @@ def test_reports_a_team_with_no_opponent_within_the_rating_window():
 
     SolveResult.model_validate(result)
     loner = f"Team {ratings.index(2000) + 1}"
-    assert result == {"schemaVersion": "2", "rules": [f"{loner} plays exactly once", "Rating window of 100"]}
+    assert result == {"schemaVersion": "3", "rules": [f"{loner} plays exactly once", "Rating window of 100"]}
 
 
 def test_reports_11pm_balance_when_the_teams_owed_an_11pm_game_cannot_pair_up():
@@ -189,7 +191,7 @@ def test_reports_11pm_balance_when_the_teams_owed_an_11pm_game_cannot_pair_up():
     result = solve(problem)
 
     SolveResult.model_validate(result)
-    assert result == {"schemaVersion": "2", "rules": ["11pm balance", "Rating window of 100"]}
+    assert result == {"schemaVersion": "3", "rules": ["11pm balance", "Rating window of 100"]}
 
 
 def test_single_thread_runs_one_worker_with_the_runs_seed_and_time_limit():
@@ -323,3 +325,191 @@ def test_history_may_name_a_team_no_longer_in_the_league():
     problem = league([1500 + 10 * i for i in range(30)], 100, history, week=5)
 
     assert_hard_rules(problem, solve(problem))
+
+
+def week_five_schedule() -> list[dict]:
+    """A valid week 5 after four_played_weeks: the six teams owed an 11pm game (Teams 19-24) play at 11pm."""
+    order = [*range(18), *range(24, 30), *range(18, 24)]
+    return [
+        {"field": FIELDS[s % 3], "timeslot": TIMESLOTS[s // 3], "teams": [f"Team {order[2 * s] + 1}", f"Team {order[2 * s + 1] + 1}"]}
+        for s in range(15)
+    ]
+
+
+def scored(problem: dict, games: list[dict]) -> dict:
+    return score({"schemaVersion": "3", "problem": problem, "games": games})
+
+
+def test_the_score_of_a_schedule_does_not_depend_on_the_solver_weights():
+    problem = league([1500 + 10 * i for i in range(30)], 100, four_played_weeks(), week=5)
+    other = {**problem, "weights": {goal: 10 - weight for goal, weight in WEIGHTS.items()}, "ratingWindow": 300}
+
+    first, second = scored(problem, week_five_schedule()), scored(other, week_five_schedule())
+
+    assert first == second
+    assert first["brokenRules"] == []
+    assert 0 < first["score"]["value"] <= 100
+
+
+def test_score_lists_the_hard_rules_a_schedule_breaks():
+    problem = league([1500 + 10 * i for i in range(30)], 100, four_played_weeks(), week=5)
+    problem["constraints"] = [
+        {"type": "lockedMatchup", "teams": ["Team 1", "Team 3"], "hard": True, "restOfSeason": False},
+        {"type": "forbiddenMatchup", "teams": ["Team 1", "Team 2"], "hard": False, "restOfSeason": False},
+    ]
+    games = week_five_schedule()
+    # Teams 1 and 24 swap places: Team 1 plays at 11pm a second time, Team 24 not at all, both 220 from their opponent.
+    games[0]["teams"], games[-1]["teams"] = ["Team 24", "Team 2"], ["Team 23", "Team 1"]
+
+    result = scored(problem, games)
+
+    assert result["brokenRules"] == ["11pm balance", "Locked matchup: Team 1 vs Team 3", "Rating window of 100"]
+
+
+def test_score_lists_a_team_that_plays_twice_and_an_empty_slot():
+    problem = league([1500 + 10 * i for i in range(30)], 100, four_played_weeks(), week=5)
+    games = week_five_schedule()[:-1]
+    games[0]["teams"] = ["Team 1", "Team 20"]
+
+    result = scored(problem, games)
+
+    assert result["brokenRules"] == [
+        "Team 2 plays exactly once",
+        "Team 20 plays exactly once",
+        "Team 23 plays exactly once",
+        "Team 24 plays exactly once",
+        "Every slot hosts exactly one game",
+        "Rating window of 100",
+    ]
+
+
+def test_the_explanation_names_the_widest_gap_the_teams_owed_an_11pm_slot_and_each_rematch():
+    ratings = [1500 + 10 * i for i in range(30)]
+    ratings[23] = 1600  # Team 24, 120 below Team 23, its 11pm opponent: both are owed an 11pm game
+    problem = league(ratings, 150, four_played_weeks(), week=5)
+    games = week_five_schedule()
+
+    explanation = scored(problem, games)["diagnostics"]["explanation"]
+
+    assert explanation[:2] == [
+        "Team 23 and Team 24 are 120 apart, the largest gap this week, because both were owed an 11pm slot.",
+        "Team 1 and Team 2 meet again 1 week after their week 4 game.",
+    ]
+
+
+def test_a_solved_schedule_carries_its_score_and_diagnostics_and_breaks_no_hard_rule():
+    problem = league([1500 + 10 * i for i in range(30)], 100, four_played_weeks(), week=5)
+
+    result = solve(problem)
+
+    checked = scored(problem, result["games"])
+    assert checked["brokenRules"] == []
+    assert (result["score"], result["diagnostics"]) == (checked["score"], checked["diagnostics"])
+
+
+def constraint(kind: str, hard: bool = True, **fields) -> dict:
+    return {"type": kind, **fields, "hard": hard, "restOfSeason": False}
+
+
+# Week 5 after four_played_weeks, where Teams 19-24 must take the 11pm games.
+HARD_CONSTRAINTS = {
+    "unavailable": constraint("unavailable", team="Team 1", timeslots=["19:00", "20:00", "21:00"]),
+    "required": constraint("required", team="Team 2", timeslot="22:00"),
+    "forbiddenMatchup": constraint("forbiddenMatchup", teams=["Team 1", "Team 2"]),
+    "lockedMatchup": constraint("lockedMatchup", teams=["Team 1", "Team 9"]),
+    "rematchBan": constraint("rematchBan", weeks=4),
+    "backToBack": constraint("backToBack", teams=["Team 1", "Team 2"]),
+}
+
+
+@pytest.mark.parametrize("kind", HARD_CONSTRAINTS)
+def test_every_hard_manual_constraint_holds(kind):
+    problem = league([1500 + 10 * i for i in range(30)], 100, four_played_weeks(), week=5)
+    problem["constraints"] = [HARD_CONSTRAINTS[kind]]
+
+    result = solve(problem)
+
+    assert_hard_rules(problem, result)
+    assert scored(problem, result["games"])["brokenRules"] == []
+
+
+def test_a_back_to_back_pair_plays_different_opponents_in_consecutive_timeslots():
+    problem = league([1500 + 10 * i for i in range(30)], 100, four_played_weeks(), week=5)
+    problem["constraints"] = [constraint("backToBack", teams=["Team 1", "Team 30"]), HARD_CONSTRAINTS["forbiddenMatchup"]]
+    problem["ratingWindow"] = 300
+
+    games = solve(problem)["games"]
+
+    at = {name: (TIMESLOTS.index(g["timeslot"]), g["teams"]) for g in games for name in g["teams"]}
+    assert abs(at["Team 1"][0] - at["Team 30"][0]) == 1
+    assert "Team 30" not in at["Team 1"][1]
+
+
+def test_all_six_hard_manual_constraints_hold_together_over_a_rolling_horizon():
+    # Week 1 plans the whole 11pm cycle. Team 2 is required at 10pm this week only: every week would cost its 11pm game.
+    problem = league([1500 + 10 * i for i in range(30)], 150)
+    rest_of_season = {"unavailable", "forbiddenMatchup", "backToBack", "rematchBan"}
+    problem["constraints"] = [{**c, "restOfSeason": kind in rest_of_season} for kind, c in HARD_CONSTRAINTS.items()]
+
+    result = solve(problem)
+
+    assert_hard_rules(problem, result)
+    assert scored(problem, result["games"])["brokenRules"] == []
+
+
+@pytest.mark.parametrize(
+    "locked",
+    [
+        constraint("lockedMatchup", teams=["Team 18", "Team 19"]),  # Team 18 has had its 11pm game; Team 19 is owed one
+        constraint("required", team="Team 18", timeslot="23:00"),
+    ],
+)
+def test_a_hard_manual_constraint_that_breaks_11pm_balance_is_in_the_infeasibility_report(locked):
+    problem = league([1500 + 10 * i for i in range(30)], 100, four_played_weeks(), week=5)
+    problem["constraints"] = [locked]
+
+    rules = solve(problem)["rules"]
+
+    assert "11pm balance" in rules
+    assert any(rule.startswith(("Locked matchup: Team 18 vs Team 19", "Team 18 required at 23:00")) for rule in rules)
+
+
+def test_a_soft_manual_constraint_is_honoured_when_feasible():
+    problem = league([1500 + 10 * i for i in range(30)], 100, four_played_weeks(), week=5)
+    problem["constraints"] = [{**HARD_CONSTRAINTS["lockedMatchup"], "hard": False}]
+
+    result = solve(problem)
+
+    assert scored({**problem, "constraints": [HARD_CONSTRAINTS["lockedMatchup"]]}, result["games"])["brokenRules"] == []
+    assert result["objective"]["terms"]["manualConstraints"] == 0
+    assert not any(line.startswith("Soft constraint not met") for line in result["diagnostics"]["explanation"])
+
+
+def test_a_soft_manual_constraint_that_cannot_hold_is_reported_as_a_penalty():
+    problem = league([1500 + 10 * i for i in range(30)], 100, four_played_weeks(), week=5)
+    problem["constraints"] = [constraint("required", hard=False, team="Team 18", timeslot="23:00")]
+
+    result = solve(problem)
+
+    assert_hard_rules(problem, result)
+    assert result["objective"]["terms"]["manualConstraints"] > 0
+    assert "Soft constraint not met: Team 18 required at 23:00." in result["diagnostics"]["explanation"]
+
+
+def test_rejects_a_manual_constraint_on_a_team_the_league_does_not_have():
+    problem = league([1500 + 10 * i for i in range(30)], 100)
+    problem["constraints"] = [constraint("forbiddenMatchup", teams=["Team 1", "Team 99"])]
+
+    with pytest.raises(ValueError, match="Team 99"):
+        solve(problem)
+
+
+def test_the_engine_handler_scores_a_score_request_and_solves_a_problem():
+    from solver.handler import handler
+
+    problem = league([1500 + 10 * i for i in range(30)], 100, four_played_weeks(), week=5)
+
+    assert handler({"schemaVersion": "3", "problem": problem, "games": week_five_schedule()}, None) == scored(
+        problem, week_five_schedule()
+    )
+    assert "games" in handler(problem, None)

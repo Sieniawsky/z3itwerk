@@ -1,10 +1,12 @@
 import {
   parseSolveProblem,
   parseSolveResult,
+  type ScheduleScore,
   type SolveProblem,
   type SolveResult,
   type Weights,
 } from "@z3itwerk/schema";
+import { constraintsFor } from "./constraints.server";
 import type { League } from "./leagues.server";
 import { poolFor } from "./pool.server";
 import { maxWeight, softGoals } from "./soft-goals";
@@ -29,7 +31,10 @@ export type RunSummary = {
 export type Run = RunSummary & {
   snapshotId: string;
   schemaVersion: string;
-  /** As stored: a Run from before schema version 2 has no weights, and its schedule no objective (ADR-0009). */
+  /**
+   * As stored (ADR-0009): a Run from before schema version 2 has no weights, and its schedule no objective; one from
+   * before version 3 has no Manual constraints, and its schedule no score or diagnostics.
+   */
   problem: SolveProblem;
   result: SolveResult | null;
   error: string | null;
@@ -40,7 +45,7 @@ const seed = 1;
 const defaultTimeLimitSeconds = 60;
 const maxTimeLimitSeconds = 600;
 /** The last three Weeks of every League are Playoff weeks, which playoff runs schedule. */
-const playoffWeeks = 3;
+export const playoffWeeks = 3;
 /** Longer than the run worker's Lambda timeout: a run still running after this has died. */
 const staleAfter = "15 minutes";
 
@@ -125,8 +130,9 @@ export async function createRun(
     seen.length === league.fieldCount
       ? seen
       : Array.from({ length: league.fieldCount }, (_, index) => `Field ${index + 1}`);
+  const constraints = await constraintsFor(databaseUrl, league.id, settings.targetWeek);
   const problem = parseSolveProblem({
-    schemaVersion: "2",
+    schemaVersion: "3",
     teams: teams.map((team) => ({ name: team.name, rating: team.rating })),
     fields,
     timeslots: league.timeslots,
@@ -141,6 +147,7 @@ export async function createRun(
     targetWeek: settings.targetWeek,
     regularSeasonWeeks: league.seasonLength - playoffWeeks,
     ratingWindow: settings.ratingWindow,
+    constraints,
     weights: settings.weights,
     settings: { timeLimitSeconds: settings.timeLimitSeconds, seed, singleThread: settings.singleThread },
   });
@@ -191,6 +198,19 @@ export async function listRuns(databaseUrl: string, leagueId: string): Promise<R
   const { rows } = await poolFor(databaseUrl).query<RunSummary>(
     `SELECT ${summaryColumns} FROM runs WHERE league_id = $1 ORDER BY id DESC`,
     [leagueId],
+  );
+  return rows;
+}
+
+/** The league's Runs for one week, oldest first, with each schedule's score; null for no schedule or none stored. */
+export async function listWeekRuns(
+  databaseUrl: string,
+  leagueId: string,
+  targetWeek: number,
+): Promise<Array<RunSummary & { score: ScheduleScore | null }>> {
+  const { rows } = await poolFor(databaseUrl).query<RunSummary & { score: ScheduleScore | null }>(
+    `SELECT ${summaryColumns}, result->'score' AS score FROM runs WHERE league_id = $1 AND target_week = $2 ORDER BY id`,
+    [leagueId, targetWeek],
   );
   return rows;
 }

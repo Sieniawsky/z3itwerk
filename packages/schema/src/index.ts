@@ -4,10 +4,13 @@ import { parseSolveProblem, parseSolveResult } from "./validate";
 
 export { SchemaError, parseSolveProblem, parseSolveResult } from "./validate";
 export type {
+  Diagnostics,
   Game,
+  ManualConstraint,
   InfeasibilityReport,
   Objective,
   ScheduleResult,
+  ScheduleScore,
   SolveProblem,
   SolveResult,
   Weights,

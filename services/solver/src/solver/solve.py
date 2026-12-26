@@ -4,6 +4,7 @@ from itertools import combinations
 from ortools.sat.python import cp_model
 
 from solver.models import Game, InfeasibilityReport, ScheduleResult, SolveProblem
+from solver.score import describe, meetings, report
 
 # Explaining a conflict runs after the time limit, so the Engine Lambda's timeout must cover both.
 MINIMIZE_SECONDS = 60
@@ -19,6 +20,9 @@ UNIT = {
     "consecutiveLateOrEarly": 50,  # per team late (or early) again the week after
     "fieldBalance": 20,  # per game of spread in one field's counts, Target week only
 }
+# The cost of each soft Manual constraint not met, at each week it applies to. Above a game of late spread at weight
+# 10, so a soft constraint gives way only when the Hard rules leave no room for it.
+SOFT_CONSTRAINT_COST = 20000
 
 
 def solver_for(settings: dict) -> cp_model.CpSolver:
@@ -41,6 +45,8 @@ class Plan:
         teams, fields, timeslots = problem["teams"], problem["fields"], problem["timeslots"]
         self.model = model
         self.weeks = weeks = range(horizon)
+        self.timeslots = timeslots
+        self.names = [team["name"] for team in teams]
         self.pairs = pairs
         self.x = {(p, h, t): model.new_bool_var(f"{p} in week {h} at {t}") for p in pairs for h in weeks for t in timeslots}
         self.of_team = {(i, h, t): [] for i in range(len(teams)) for h in weeks for t in timeslots}
@@ -65,6 +71,46 @@ class Plan:
                 elevens = counts[i] + sum(self.games_of(i, h, timeslots[-1:]) for h in range(k + 1))
                 model.add_linear_constraint(elevens, low, high).only_enforce_if(balance)
 
+        # A hard Manual constraint is a rule; a soft one holds only while its `kept` literal is true, which the
+        # objective rewards (soft_goals). Rules come after 11pm balance, so reports list them in that order.
+        self.kept: list[cp_model.IntVar] = []
+        index = {team["name"]: i for i, team in enumerate(teams)}
+        last_met = meetings(problem["history"])
+        for constraint in problem["constraints"]:
+            hard = rule(describe(constraint)) if constraint["hard"] else None
+            for h in weeks if constraint["restOfSeason"] else weeks[:1]:
+                if hard is None:
+                    self.kept.append(model.new_bool_var(f"{describe(constraint)} in week {h}"))
+                for expression in self.manual(constraint, h, index, last_met, problem["targetWeek"]):
+                    model.add(expression).only_enforce_if(hard if hard is not None else self.kept[-1:])
+
+    def manual(self, constraint: dict, h: int, index: dict, last_met: dict, week: int) -> list:
+        """The linear constraints that make up a Manual constraint in planned week h."""
+        timeslots, kind = list(self.timeslots), constraint["type"]
+
+        def meeting(pair) -> cp_model.LinearExpr:
+            p = tuple(sorted(pair))
+            return cp_model.LinearExpr.sum([self.x[p, h, t] for t in timeslots if (p, h, t) in self.x])
+
+        if kind == "unavailable":
+            return [self.games_of(index[constraint["team"]], h, constraint["timeslots"]) == 0]
+        if kind == "required":
+            return [self.games_of(index[constraint["team"]], h, [constraint["timeslot"]]) == 1]
+        if kind == "rematchBan":
+            # shortcut: bans only meetings in history, not between two planned weeks; add those if horizons dead-end.
+            met = {p: last_met.get(frozenset(self.names[i] for i in p)) for p in self.pairs}
+            return [meeting(p) == 0 for p in self.pairs if met[p] is not None and met[p] >= week + h - constraint["weeks"]]
+        a, b = (index[name] for name in constraint["teams"])
+        if kind == "forbiddenMatchup":
+            return [meeting((a, b)) == 0]
+        if kind == "lockedMatchup":
+            return [meeting((a, b)) == 1]
+        # Back-to-back: wherever a plays, b plays a timeslot either side, so never against a.
+        return [
+            self.games_of(a, h, [t]) <= self.games_of(b, h, timeslots[max(0, k - 1) : k] + timeslots[k + 1 : k + 2])
+            for k, t in enumerate(timeslots)
+        ]
+
     def games_of(self, i: int, h: int, at_timeslots) -> cp_model.LinearExpr:
         return sum(var for t in at_timeslots for var in self.of_team[i, h, t])
 
@@ -83,6 +129,11 @@ def solve(payload: object) -> dict:
             f"{len(teams)} teams cannot fill {len(fields)} fields × {len(timeslots)} timeslots: "
             f"a league needs exactly {2 * len(fields) * len(timeslots)} teams."
         )
+    for constraint in problem["constraints"]:
+        unknown = [n for n in constraint.get("teams", []) + [constraint.get("team")] if n is not None and n not in names]
+        unknown += [t for t in constraint.get("timeslots", []) + [constraint.get("timeslot")] if t is not None and t not in timeslots]
+        if unknown or len(set(constraint.get("teams", []))) == 1:
+            raise ValueError(f"The Manual constraint {describe(constraint)!r} names {', '.join(unknown) or 'one team twice'}.")
     if week > problem["regularSeasonWeeks"]:
         raise ValueError(f"Week {week} is after the {problem['regularSeasonWeeks']}-week Regular season.")
 
@@ -123,11 +174,14 @@ def solve(payload: object) -> dict:
         games, field_cost = assign_fields(playing, names, fields, history, field_weight, problem["settings"])
         breakdown = {goal: int(solver.value(term)) for goal, term in terms.items()} | {"fieldBalance": field_cost}
         return ScheduleResult(
-            schemaVersion="2", games=games, objective={"value": sum(breakdown.values()), "terms": breakdown}
+            schemaVersion="3",
+            games=games,
+            objective={"value": sum(breakdown.values()), "terms": breakdown},
+            **report(problem, [game.model_dump() for game in games]),
         ).model_dump()
     if status != cp_model.INFEASIBLE:
         raise TimeoutError(f"No schedule found within {problem['settings']['timeLimitSeconds']} seconds.")
-    return InfeasibilityReport(schemaVersion="2", rules=conflicting_rules(problem, counts, horizon, pairs, gap)).model_dump()
+    return InfeasibilityReport(schemaVersion="3", rules=conflicting_rules(problem, counts, horizon, pairs, gap)).model_dump()
 
 
 def history_count(history: list[dict], name: str, at_timeslots) -> int:
@@ -190,6 +244,7 @@ def soft_goals(plan: Plan, problem: dict, gap: dict) -> dict:
                     model.add(both >= plan.games_of(i, h - 1, at_timeslots) + plan.games_of(i, h, at_timeslots) - 1)
                     repeats.append(both)
         terms["consecutiveLateOrEarly"] = cost["consecutiveLateOrEarly"] * sum(repeats)
+    terms["manualConstraints"] = SOFT_CONSTRAINT_COST * sum(1 - kept for kept in plan.kept)
     return terms
 
 

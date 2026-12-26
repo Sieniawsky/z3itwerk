@@ -530,14 +530,14 @@ describe("several leagues", () => {
 });
 
 /** A valid-looking schedule: teams paired in order across the problem's slots. */
-function pairInOrder(problem: SolveProblem): SolveResult {
+function pairInOrder(problem: SolveProblem, score = 80): SolveResult {
   const slots = problem.timeslots.flatMap((timeslot) => problem.fields.map((field) => ({ field, timeslot })));
   const games = slots.map((slot, index) => ({
     ...slot,
     teams: [problem.teams[2 * index]!.name, problem.teams[2 * index + 1]!.name] as [string, string],
   }));
   return {
-    schemaVersion: "2",
+    schemaVersion: "3",
     games: games as [(typeof games)[number], ...typeof games],
     objective: {
       value: 1270,
@@ -548,7 +548,19 @@ function pairInOrder(problem: SolveProblem): SolveResult {
         rematches: 0,
         consecutiveLateOrEarly: 0,
         fieldBalance: 20,
+        manualConstraints: 0,
       },
+    },
+    score: {
+      value: score,
+      subScores: { lateBalance: 100, timeslotBalance: 90, ratingCloseness: 87.5, rematches: 100, fieldBalance: score },
+    },
+    diagnostics: {
+      ratingGaps: { mean: 25, max: 25, min: 25 },
+      timeslotCounts: problem.teams.map((team) => ({ team: team.name, counts: [1, 0, 0, 0, 0] })),
+      rematches: 0,
+      expectedBlowouts: 0,
+      explanation: ["Team 1 and Team 2 are 25 apart, the largest gap this week."],
     },
   };
 }
@@ -608,7 +620,7 @@ describe("generating a schedule", () => {
     const runId = await startedRun(leagueId);
 
     const { run } = await runOf(leagueId, runId);
-    expect(run).toMatchObject({ status: "running", targetWeek: 3, schemaVersion: "2" });
+    expect(run).toMatchObject({ status: "running", targetWeek: 3, schemaVersion: "3" });
     // Week 2 is entered in TUC but not played: it still counts.
     expect(run.problem.history).toHaveLength(30);
     expect(run.problem.history[0]).toEqual({
@@ -626,6 +638,7 @@ describe("generating a schedule", () => {
       // A 10-week season ends with 3 Playoff weeks, which the Rolling horizon must not plan.
       regularSeasonWeeks: 7,
       weights: defaultWeights,
+      constraints: [],
     });
   });
 
@@ -687,7 +700,7 @@ describe("generating a schedule", () => {
     const runId = await startedRun(leagueId, { ratingWindow: "1" });
 
     await executeRun(databaseUrl, runId, async () => ({
-      schemaVersion: "2",
+      schemaVersion: "3",
       rules: ["Team 1 plays exactly once", "Rating window of 1"],
     }));
 
@@ -700,7 +713,7 @@ describe("generating a schedule", () => {
       "Team 1 plays exactly once",
       "Rating window of 1",
     ]);
-    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Field by timeslot" })).not.toBeInTheDocument();
   });
 
   it("records a run whose engine fails", async () => {
@@ -777,6 +790,196 @@ describe("generating a schedule", () => {
     expect(refusal(await requestRun(leagueId, { timeLimitSeconds: "601" })).data).toEqual({
       error: "The timeout must be 1 to 600 seconds.",
     });
+  });
+});
+
+function renderReview(shown: Awaited<ReturnType<typeof runOf>>, leagueId: string, runId: string) {
+  const Stub = createRoutesStub([{ path: "/leagues/:leagueId/runs/:runId", Component: ReviewPage, loader: () => shown }]);
+  render(<Stub initialEntries={[`/leagues/${leagueId}/runs/${runId}`]} />);
+}
+
+describe("scores and diagnostics", () => {
+  it("shows the schedule score, its sub-scores, the diagnostics and the explanation report", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    const runId = await startedRun(leagueId);
+    await executeRun(databaseUrl, runId, async (problem) => pairInOrder(problem, 81.5));
+
+    renderReview(await runOf(leagueId, runId), leagueId, runId);
+
+    const compared = await screen.findByRole("table", { name: "Runs for week 3" });
+    expect(within(compared).getByRole("row", { name: /This run/ }).textContent).toContain("81.5");
+    expect(screen.getByRole("heading", { name: "Explanation" })).toBeInTheDocument();
+    expect(screen.getByText("Team 1 and Team 2 are 25 apart, the largest gap this week.")).toBeInTheDocument();
+    const diagnostics = screen.getByRole("table", { name: "Diagnostics" });
+    expect(within(diagnostics).getByRole("row", { name: /Rating gap/ }).textContent).toBe("Rating gap (mean, min, max)25, 25, 25");
+    expect(within(diagnostics).getByRole("row", { name: /Expected blowouts/ }).textContent).toBe("Expected blowouts0");
+    expect(within(screen.getByRole("table", { name: "Timeslot distribution" })).getAllByRole("row")).toHaveLength(31);
+  });
+
+  it("compares every run for the same week by score and sub-scores", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    const first = await startedRun(leagueId);
+    await executeRun(databaseUrl, first, async (problem) => pairInOrder(problem, 72));
+    const second = await startedRun(leagueId, { ratingWindow: "200" });
+    await executeRun(databaseUrl, second, async (problem) => pairInOrder(problem, 88));
+    const failed = await startedRun(leagueId);
+    await executeRun(databaseUrl, failed, async () => {
+      throw new Error("No schedule found within 60 seconds.");
+    });
+    await startedRun(leagueId, { targetWeek: "2" });
+
+    const shown = await runOf(leagueId, first);
+    expect(shown.weekRuns.map((run) => [run.id, run.score?.value ?? null])).toEqual([
+      [first, 72],
+      [second, 88],
+      [failed, null],
+    ]);
+    renderReview(shown, leagueId, first);
+    const rows = within(await screen.findByRole("table", { name: "Runs for week 3" })).getAllByRole("row");
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "RunStatusScore10pm + 11pm balance7, 8 and 9pm balanceRating closenessRematchesField balance",
+      `This run (${first})Schedule721009087.510072`,
+      `Run ${second}Schedule881009087.510088`,
+      `Run ${failed}Failed`,
+    ]);
+    expect(within(rows[2]!).getByRole("link", { name: `Run ${second}` })).toHaveAttribute(
+      "href",
+      `/leagues/${leagueId}/runs/${second}`,
+    );
+  });
+});
+
+async function saveConstraint(leagueId: string, fields: Record<string, string | string[]>) {
+  const body = new URLSearchParams({ intent: "saveConstraint" });
+  for (const [name, value] of Object.entries(fields)) {
+    for (const item of [value].flat()) body.append(name, item);
+  }
+  return generate(
+    {
+      request: new Request(`http://localhost/leagues/${leagueId}/generate`, {
+        method: "POST",
+        headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+        body,
+      }),
+      params: { leagueId },
+    },
+    deps(),
+  );
+}
+
+async function generatePageOf(leagueId: string, query = "") {
+  const page = await generatePage(
+    { request: get(`http://localhost/leagues/${leagueId}/generate${query}`), params: { leagueId } },
+    deps(),
+  );
+  if (page instanceof Response) throw new Error("expected the generate page");
+  return page;
+}
+
+describe("manual constraints", () => {
+  it("creates each of the six kinds, and a run for their week carries them", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    const kinds: Array<Record<string, string | string[]>> = [
+      { type: "unavailable", teamA: "Team 1", timeslot: ["19:00", "20:00"] },
+      { type: "required", teamA: "Team 2", timeslot: "23:00", soft: "on" },
+      { type: "forbiddenMatchup", teamA: "Team 3", teamB: "Team 4" },
+      { type: "lockedMatchup", teamA: "Team 5", teamB: "Team 6" },
+      { type: "rematchBan", weeks: "2", restOfSeason: "on" },
+      { type: "backToBack", teamA: "Team 7", teamB: "Team 8" },
+    ];
+    for (const kind of kinds) {
+      const response = await saveConstraint(leagueId, kind);
+      if (!(response instanceof Response)) throw new Error(`expected a redirect: ${JSON.stringify(response)}`);
+      expect(response.headers.get("Location")).toBe(`/leagues/${leagueId}/generate`);
+    }
+
+    const page = await generatePageOf(leagueId);
+    expect(page.teams).toHaveLength(30);
+    expect(page.constraints.map((c) => [c.week, c.description])).toEqual([
+      [3, "Team 1 unavailable at 19:00, 20:00 (hard)"],
+      [3, "Team 2 required at 23:00 (soft)"],
+      [3, "Forbidden matchup: Team 3 vs Team 4 (hard)"],
+      [3, "Locked matchup: Team 5 vs Team 6 (hard)"],
+      [3, "No rematch within 2 weeks (hard, rest of season)"],
+      [3, "Back-to-back pair: Team 7 and Team 8 (hard)"],
+    ]);
+
+    const { run } = await runOf(leagueId, await startedRun(leagueId));
+    const scope = { hard: true, restOfSeason: false };
+    expect(run.problem.constraints).toEqual([
+      { type: "unavailable", team: "Team 1", timeslots: ["19:00", "20:00"], ...scope },
+      { type: "required", team: "Team 2", timeslot: "23:00", hard: false, restOfSeason: false },
+      { type: "forbiddenMatchup", teams: ["Team 3", "Team 4"], ...scope },
+      { type: "lockedMatchup", teams: ["Team 5", "Team 6"], ...scope },
+      { type: "rematchBan", weeks: 2, hard: true, restOfSeason: true },
+      { type: "backToBack", teams: ["Team 7", "Team 8"], ...scope },
+    ]);
+  });
+
+  it("applies rest-of-season constraints to later target weeks, and week-only ones to their week alone", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    await saveConstraint(leagueId, { type: "forbiddenMatchup", teamA: "Team 3", teamB: "Team 4", restOfSeason: "on" });
+    await saveConstraint(leagueId, { type: "lockedMatchup", teamA: "Team 5", teamB: "Team 6" });
+    await saveConstraint(leagueId, { type: "backToBack", teamA: "Team 7", teamB: "Team 8", week: "5", restOfSeason: "on" });
+
+    const later = await runOf(leagueId, await startedRun(leagueId, { targetWeek: "4" }));
+    expect(later.run.problem.constraints.map((c) => c.type)).toEqual(["forbiddenMatchup"]);
+    const earlier = await runOf(leagueId, await startedRun(leagueId, { targetWeek: "2" }));
+    expect(earlier.run.problem.constraints).toEqual([]);
+    const fifth = await runOf(leagueId, await startedRun(leagueId, { targetWeek: "5" }));
+    expect(fifth.run.problem.constraints.map((c) => c.type)).toEqual(["forbiddenMatchup", "backToBack"]);
+  });
+
+  it("edits and removes a constraint", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    await saveConstraint(leagueId, { type: "lockedMatchup", teamA: "Team 5", teamB: "Team 6" });
+    const [saved] = (await generatePageOf(leagueId)).constraints;
+
+    const editing = await generatePageOf(leagueId, `?edit=${saved!.id}`);
+    expect(editing.editing).toMatchObject({ id: saved!.id, week: 3 });
+    const Stub = createRoutesStub([{ path: "/leagues/:leagueId/generate", Component: GeneratePage, loader: () => editing }]);
+    render(<Stub initialEntries={[`/leagues/${leagueId}/generate?edit=${saved!.id}`]} />);
+    expect(await screen.findByRole("combobox", { name: "Kind" })).toHaveValue("lockedMatchup");
+    expect(screen.getByRole("combobox", { name: "Team" })).toHaveValue("Team 5");
+    expect(screen.getByRole("button", { name: "Save constraint" })).toBeInTheDocument();
+    const listed = screen.getByRole("list", { name: "Manual constraints" });
+    expect(within(listed).getByRole("link", { name: "Edit" })).toHaveAttribute("href", `/leagues/${leagueId}/generate?edit=${saved!.id}`);
+    expect(within(listed).getByRole("button", { name: "Remove" })).toBeInTheDocument();
+
+    await saveConstraint(leagueId, { id: saved!.id, type: "backToBack", teamA: "Team 5", teamB: "Team 6", soft: "on", restOfSeason: "on" });
+    expect((await generatePageOf(leagueId)).constraints.map((c) => c.description)).toEqual([
+      "Back-to-back pair: Team 5 and Team 6 (soft, rest of season)",
+    ]);
+
+    await generate(
+      { request: form(`http://localhost/leagues/${leagueId}/generate`, { intent: "removeConstraint", id: saved!.id }), params: { leagueId } },
+      deps(),
+    );
+    expect((await generatePageOf(leagueId)).constraints).toEqual([]);
+  });
+
+  it("refuses a constraint that names one team twice, an unknown team or no timeslot", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+
+    expect(refusal(await saveConstraint(leagueId, { type: "forbiddenMatchup", teamA: "Team 3", teamB: "Team 3" })).data).toEqual({
+      error: "Choose two different teams.",
+    });
+    expect(refusal(await saveConstraint(leagueId, { type: "lockedMatchup", teamA: "Team 3", teamB: "Team 99" })).data).toEqual({
+      error: "Choose teams from the league.",
+    });
+    expect(refusal(await saveConstraint(leagueId, { type: "unavailable", teamA: "Team 3" })).data).toEqual({
+      error: "Choose at least one timeslot.",
+    });
+    expect(refusal(await saveConstraint(leagueId, { type: "required", teamA: "Team 3", timeslot: ["19:00", "20:00"] })).data).toEqual({
+      error: "Choose exactly one timeslot.",
+    });
+    expect((await generatePageOf(leagueId)).constraints).toEqual([]);
   });
 });
 

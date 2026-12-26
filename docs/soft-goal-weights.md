@@ -28,6 +28,8 @@ Weights run from 0 (the goal is ignored) to 10. The engine multiplies each weigh
 | Consecutive late or early | 50 per team | 250 |
 | Field balance | 20 per game of spread at one Field (Target week only) | 100 |
 
+A soft **Manual constraint** has no weight: each one not met costs a fixed 20000 (`SOFT_CONSTRAINT_COST`) at each week it applies to, more than a game of late spread at weight 10, so it gives way only when the Hard rules leave no room for it.
+
 At equal weights, one game of late spread outweighs 1000 Rating points of total gap. A Rematch with last week's opponent is worth 200 points, and a team's back-to-back late slot is worth 50. The units roughly follow the PRD's priority order. They are not strictly lexicographic: rating difference is summed over every game of every planned week, so a large enough rating saving can outweigh one game of 7/8/9pm spread or an old Rematch.
 
 ## Findings

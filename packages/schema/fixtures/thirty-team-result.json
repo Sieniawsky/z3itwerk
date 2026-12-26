@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "2",
+  "schemaVersion": "3",
   "games": [
     {
       "field": "Field 1",
@@ -130,7 +130,333 @@
       "ratingDifference": 750,
       "rematches": 0,
       "consecutiveLateOrEarly": 0,
-      "fieldBalance": 0
+      "fieldBalance": 0,
+      "manualConstraints": 0
     }
+  },
+  "score": {
+    "value": 98.8,
+    "subScores": {
+      "lateBalance": 100,
+      "timeslotBalance": 100,
+      "ratingCloseness": 95.0,
+      "rematches": 100,
+      "fieldBalance": 100
+    }
+  },
+  "diagnostics": {
+    "ratingGaps": {
+      "mean": 10.0,
+      "max": 10,
+      "min": 10
+    },
+    "timeslotCounts": [
+      {
+        "team": "Team 1",
+        "counts": [
+          1,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "team": "Team 2",
+        "counts": [
+          1,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "team": "Team 3",
+        "counts": [
+          1,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "team": "Team 4",
+        "counts": [
+          1,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "team": "Team 5",
+        "counts": [
+          1,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "team": "Team 6",
+        "counts": [
+          1,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "team": "Team 7",
+        "counts": [
+          0,
+          1,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "team": "Team 8",
+        "counts": [
+          0,
+          1,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "team": "Team 9",
+        "counts": [
+          0,
+          1,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "team": "Team 10",
+        "counts": [
+          0,
+          1,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "team": "Team 11",
+        "counts": [
+          0,
+          1,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "team": "Team 12",
+        "counts": [
+          0,
+          1,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "team": "Team 13",
+        "counts": [
+          0,
+          0,
+          1,
+          0,
+          0
+        ]
+      },
+      {
+        "team": "Team 14",
+        "counts": [
+          0,
+          0,
+          1,
+          0,
+          0
+        ]
+      },
+      {
+        "team": "Team 15",
+        "counts": [
+          0,
+          0,
+          1,
+          0,
+          0
+        ]
+      },
+      {
+        "team": "Team 16",
+        "counts": [
+          0,
+          0,
+          1,
+          0,
+          0
+        ]
+      },
+      {
+        "team": "Team 17",
+        "counts": [
+          0,
+          0,
+          1,
+          0,
+          0
+        ]
+      },
+      {
+        "team": "Team 18",
+        "counts": [
+          0,
+          0,
+          1,
+          0,
+          0
+        ]
+      },
+      {
+        "team": "Team 19",
+        "counts": [
+          0,
+          0,
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "team": "Team 20",
+        "counts": [
+          0,
+          0,
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "team": "Team 21",
+        "counts": [
+          0,
+          0,
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "team": "Team 22",
+        "counts": [
+          0,
+          0,
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "team": "Team 23",
+        "counts": [
+          0,
+          0,
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "team": "Team 24",
+        "counts": [
+          0,
+          0,
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "team": "Team 25",
+        "counts": [
+          0,
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      {
+        "team": "Team 26",
+        "counts": [
+          0,
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      {
+        "team": "Team 27",
+        "counts": [
+          0,
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      {
+        "team": "Team 28",
+        "counts": [
+          0,
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      {
+        "team": "Team 29",
+        "counts": [
+          0,
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      {
+        "team": "Team 30",
+        "counts": [
+          0,
+          0,
+          0,
+          0,
+          1
+        ]
+      }
+    ],
+    "rematches": 0,
+    "expectedBlowouts": 0,
+    "explanation": [
+      "Team 1 and Team 2 are 10 apart, the largest gap this week.",
+      "No team meets an opponent it has played this season."
+    ]
   }
 }

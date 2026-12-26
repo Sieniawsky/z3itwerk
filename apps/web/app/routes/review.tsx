@@ -4,7 +4,7 @@ import type { AppDeps } from "../deps.server";
 import { productionDeps } from "../deps.server";
 import { findLeague } from "../leagues.server";
 import { usePollWhile } from "../poll";
-import { findRun } from "../runs.server";
+import { findRun, listWeekRuns } from "../runs.server";
 import { readAuthenticated } from "../session.server";
 import { softGoals } from "../soft-goals";
 
@@ -18,14 +18,27 @@ export async function loader(args: Args, deps?: AppDeps) {
   if (!league) throw data("League not found", { status: 404 });
   const run = await findRun(resolved.databaseUrl, league.id, args.params.runId ?? "");
   if (!run) throw data("Run not found", { status: 404 });
-  return { league, run };
+  return { league, run, weekRuns: await listWeekRuns(resolved.databaseUrl, league.id, run.targetWeek) };
 }
 
+const statusText = { running: "Running", succeeded: "Schedule", infeasible: "Infeasible", failed: "Failed" } as const;
+
+/** The Schedule score's sub-scores, in the order the score weighs them. */
+const subScores = [
+  ["lateBalance", "10pm + 11pm balance"],
+  ["timeslotBalance", "7, 8 and 9pm balance"],
+  ["ratingCloseness", "Rating closeness"],
+  ["rematches", "Rematches"],
+  ["fieldBalance", "Field balance"],
+] as const;
+
 export default function ReviewPage() {
-  const { league, run } = useLoaderData<typeof loader>();
+  const { league, run, weekRuns } = useLoaderData<typeof loader>();
   usePollWhile(run.status === "running");
   const { problem, result } = run;
   const games = result && "games" in result ? result.games : null;
+  // Schedules stored before schema version 3 have no score or diagnostics.
+  const diagnostics = result && "diagnostics" in result ? result.diagnostics : null;
   return (
     <main>
       <p>
@@ -83,6 +96,93 @@ export default function ReviewPage() {
           </tbody>
         </table>
       ) : null}
+      <table>
+        <caption>Runs for week {run.targetWeek}</caption>
+        <thead>
+          <tr>
+            <th>Run</th>
+            <th>Status</th>
+            <th>Score</th>
+            {subScores.map(([key, label]) => (
+              <th key={key}>{label}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {weekRuns.map((other) => (
+            <tr key={other.id}>
+              <th scope="row">
+                {other.id === run.id ? (
+                  `This run (${other.id})`
+                ) : (
+                  <Link to={`/leagues/${league.id}/runs/${other.id}`}>Run {other.id}</Link>
+                )}
+              </th>
+              <td>{statusText[other.status]}</td>
+              {other.score ? (
+                <>
+                  <td>{other.score.value}</td>
+                  {subScores.map(([key]) => (
+                    <td key={key}>{other.score!.subScores[key]}</td>
+                  ))}
+                </>
+              ) : (
+                <td colSpan={1 + subScores.length} />
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {diagnostics ? (
+        <>
+          <h2>Explanation</h2>
+          <ul>
+            {diagnostics.explanation.map((statement) => (
+              <li key={statement}>{statement}</li>
+            ))}
+          </ul>
+          <table>
+            <caption>Diagnostics</caption>
+            <tbody>
+              <tr>
+                <th scope="row">Rating gap (mean, min, max)</th>
+                <td>
+                  {diagnostics.ratingGaps.mean}, {diagnostics.ratingGaps.min}, {diagnostics.ratingGaps.max}
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">Rematches</th>
+                <td>{diagnostics.rematches}</td>
+              </tr>
+              <tr>
+                <th scope="row">Expected blowouts</th>
+                <td>{diagnostics.expectedBlowouts}</td>
+              </tr>
+            </tbody>
+          </table>
+          <table>
+            <caption>Timeslot distribution</caption>
+            <thead>
+              <tr>
+                <th>Team</th>
+                {problem.timeslots.map((timeslot) => (
+                  <th key={timeslot}>{timeslot}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {diagnostics.timeslotCounts.map(({ team, counts }) => (
+                <tr key={team}>
+                  <th scope="row">{team}</th>
+                  {counts.map((count, index) => (
+                    <td key={problem.timeslots[index]}>{count}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      ) : null}
       {result && "objective" in result && result.objective ? (
         <table>
           <caption>Objective value {result.objective.value}</caption>
@@ -101,6 +201,13 @@ export default function ReviewPage() {
                 <td>{result.objective.terms[goal]}</td>
               </tr>
             ))}
+            {result.objective.terms.manualConstraints ? (
+              <tr>
+                <th scope="row">Soft manual constraints not met</th>
+                <td />
+                <td>{result.objective.terms.manualConstraints}</td>
+              </tr>
+            ) : null}
           </tbody>
         </table>
       ) : null}
