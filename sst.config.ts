@@ -35,7 +35,8 @@ export default $config({
       runtime: "python3.12",
       handler: "services/solver/src/solver/handler.handler",
       python: { container: true },
-      timeout: "30 seconds",
+      // Up to 10 minutes of solving, then up to 1 minute shrinking an infeasibility report.
+      timeout: "12 minutes",
     });
 
     const adminPasswordHash = new aws.secretsmanager.Secret("AdminPasswordHash", {
@@ -64,10 +65,20 @@ export default $config({
       environment: { TUC_CREDENTIALS_SECRET_ID: tucCredentials.name },
     });
 
+    const runWorker = new sst.aws.Function("RunWorker", {
+      handler: "apps/web/app/run-worker.handler",
+      vpc,
+      link: [database, engine],
+      // Longer than the Engine's; runs still running after 15 minutes are marked failed.
+      timeout: "13 minutes",
+      retries: 0,
+      environment: $dev ? { ENGINE: "subprocess" } : {},
+    });
+
     const web = new sst.aws.React("Web", {
       path: "apps/web",
       vpc,
-      link: [database, engine, syncWorker],
+      link: [database, syncWorker, runWorker],
       permissions: [
         {
           actions: ["secretsmanager:GetSecretValue"],

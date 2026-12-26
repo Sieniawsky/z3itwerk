@@ -1,9 +1,10 @@
-import { useEffect } from "react";
-import { Form, Link, data, redirect, useActionData, useLoaderData, useRevalidator } from "react-router";
+import { Form, Link, data, redirect, useActionData, useLoaderData } from "react-router";
 import { prepareDatabase } from "../db.server";
 import type { AppDeps } from "../deps.server";
 import { productionDeps } from "../deps.server";
-import { findLeague } from "../leagues.server";
+import { findLeague, markPast } from "../leagues.server";
+import { usePollWhile } from "../poll";
+import { latestSnapshot } from "../runs.server";
 import { beginSync, finishSync, latestSync, snapshots, type SnapshotDiff } from "../sync.server";
 import { readAuthenticated } from "../session.server";
 
@@ -28,6 +29,13 @@ export async function action(args: Args, deps?: AppDeps) {
   await prepareDatabase(resolved.databaseUrl);
   const league = await findLeague(resolved.databaseUrl, args.params.leagueId ?? "");
   if (!league) throw data("League not found", { status: 404 });
+  if ((await args.request.formData()).get("intent") === "markPast") {
+    await markPast(resolved.databaseUrl, league.id);
+    return { markedPast: true };
+  }
+  if (league.past && (await latestSnapshot(resolved.databaseUrl, league.id))) {
+    return data({ error: "A past league syncs once and is then read-only." }, { status: 409 });
+  }
   const syncId = await beginSync(resolved.databaseUrl, league.id);
   if (!syncId) return data({ error: "A sync is already running for this league." }, { status: 409 });
   try {
@@ -62,17 +70,8 @@ function describeDiff(diff: SnapshotDiff): string {
 export default function LeaguePage() {
   const { league, latestSync, snapshots } = useLoaderData<typeof loader>();
   const result = useActionData<typeof action>();
-  const revalidator = useRevalidator();
   const running = latestSync?.status === "running";
-
-  // Poll the sync's status record while it runs.
-  useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(() => {
-      if (revalidator.state === "idle") void revalidator.revalidate();
-    }, 2000);
-    return () => clearInterval(timer);
-  }, [running, revalidator]);
+  usePollWhile(running);
 
   return (
     <main>
@@ -80,6 +79,7 @@ export default function LeaguePage() {
         <Link to="/leagues">Leagues</Link>
       </p>
       <h1>{snapshots[0]?.leagueName ?? league.tucUrl}</h1>
+      {league.past ? <p>Past league: read-only. Schedules, fairness and scores can be viewed, but not generated.</p> : null}
       <dl>
         <dt>TUC</dt>
         <dd>
@@ -101,14 +101,28 @@ export default function LeaguePage() {
 
       <p>
         <Link to={`/leagues/${league.id}/fairness`}>Fairness</Link>
+        {league.past ? null : (
+          <>
+            {" · "}
+            <Link to={`/leagues/${league.id}/generate`}>Generate</Link>
+          </>
+        )}
       </p>
+      {league.past ? null : (
+        <Form method="post">
+          <input type="hidden" name="intent" value="markPast" />
+          <button type="submit">Mark as past</button>
+        </Form>
+      )}
 
       <h2>Sync</h2>
-      <Form method="post">
-        <button type="submit" disabled={running}>
-          Sync from TUC
-        </button>
-      </Form>
+      {league.past && snapshots.length ? null : (
+        <Form method="post">
+          <button type="submit" disabled={running}>
+            Sync from TUC
+          </button>
+        </Form>
+      )}
       {latestSync ? (
         <p role="status">
           {statusText[latestSync.status]}

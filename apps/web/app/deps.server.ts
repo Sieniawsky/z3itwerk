@@ -9,9 +9,10 @@ import {
 import { postgresUrl } from "./pool.server";
 
 export type AppDeps = {
-  solve: (problem: SolveProblem) => Promise<SolveResult>;
   /** Starts a running Sync in the background; it must not wait for the Sync to finish. */
   startSync: (syncId: string) => Promise<void>;
+  /** Starts a running Run in the background; it must not wait for the Run to finish. */
+  startRun: (runId: string) => Promise<void>;
   databaseUrl: string;
   passwordHash: string;
   sessionSecret: string;
@@ -23,20 +24,24 @@ export async function productionDeps(): Promise<AppDeps> {
     passwordHash:
       process.env.ADMIN_PASSWORD_HASH ?? (await readSecret(process.env.ADMIN_PASSWORD_SECRET_ID)),
     sessionSecret: process.env.SESSION_SECRET ?? (await readSecret(process.env.SESSION_SECRET_ID)),
-    solve: process.env.ENGINE === "subprocess" ? solveViaSubprocess : solveViaLambda,
-    startSync: startSyncViaLambda,
+    startSync: async (syncId) => invokeInBackground((await sstLinks()).SyncWorker.name, { syncId }),
+    startRun: async (runId) => invokeInBackground((await sstLinks()).RunWorker.name, { runId }),
   };
 }
 
-async function startSyncViaLambda(syncId: string): Promise<void> {
+/** The engine the run worker calls: the Engine Lambda, or the solver CLI under `sst dev`. */
+export function engine(): (problem: SolveProblem) => Promise<SolveResult> {
+  return process.env.ENGINE === "subprocess" ? solveViaSubprocess : solveViaLambda;
+}
+
+async function invokeInBackground(functionName: string, payload: object): Promise<void> {
   const { InvokeCommand, LambdaClient } = await import("@aws-sdk/client-lambda");
-  const worker = (await sstLinks()).SyncWorker;
-  // "Event" queues the invocation and returns at once; the worker updates the Sync's status record.
+  // "Event" queues the invocation and returns at once; the worker updates its status record.
   await new LambdaClient({}).send(
     new InvokeCommand({
-      FunctionName: worker.name,
+      FunctionName: functionName,
       InvocationType: "Event",
-      Payload: Buffer.from(JSON.stringify({ syncId })),
+      Payload: Buffer.from(JSON.stringify(payload)),
     }),
   );
 }
@@ -55,6 +60,7 @@ type SstLinks = {
   };
   Engine: { name: string };
   SyncWorker: { name: string };
+  RunWorker: { name: string };
 };
 
 export async function sstLinks(
@@ -64,16 +70,21 @@ export async function sstLinks(
   },
 ): Promise<SstLinks> {
   const { Resource } = await load();
+  // Getters, so each function reads only the links it uses: SST throws for a resource it isn't linked to.
   return {
-    Database: {
-      host: Resource.Database.host,
-      port: Resource.Database.port,
-      username: Resource.Database.username,
-      password: Resource.Database.password,
-      database: Resource.Database.database,
+    get Database() {
+      const { host, port, username, password, database } = Resource.Database;
+      return { host, port, username, password, database };
     },
-    Engine: { name: Resource.Engine.name },
-    SyncWorker: { name: Resource.SyncWorker.name },
+    get Engine() {
+      return { name: Resource.Engine.name };
+    },
+    get SyncWorker() {
+      return { name: Resource.SyncWorker.name };
+    },
+    get RunWorker() {
+      return { name: Resource.RunWorker.name };
+    },
   };
 }
 

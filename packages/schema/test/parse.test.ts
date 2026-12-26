@@ -15,6 +15,8 @@ describe("solve schema", () => {
     const problem = parseSolveProblem(fixture("thirty-team-problem.json"));
     expect(problem.schemaVersion).toBe("1");
     expect(problem.teams).toHaveLength(30);
+    expect(problem.teams[0]).toEqual({ name: "Team 1", rating: 1400 });
+    expect(problem.settings).toEqual({ timeLimitSeconds: 60, seed: 1, singleThread: false });
     expect(problem.fields).toEqual(["Field 1", "Field 2", "Field 3"]);
     expect(problem.timeslots).toEqual(["7pm", "8pm", "9pm", "10pm", "11pm"]);
 
@@ -37,6 +39,12 @@ describe("solve schema", () => {
   it("rejects a problem that omits the schema version", () => {
     const problem = fixture("thirty-team-problem.json") as Record<string, unknown>;
     delete problem.schemaVersion;
+    expect(() => parseSolveProblem(problem)).toThrow(SchemaError);
+  });
+
+  it("rejects a solver time limit over 10 minutes", () => {
+    const problem = fixture("thirty-team-problem.json") as { settings: { timeLimitSeconds: number } };
+    problem.settings.timeLimitSeconds = 601;
     expect(() => parseSolveProblem(problem)).toThrow(SchemaError);
   });
 

@@ -10,8 +10,40 @@ class SolveContract(RootModel[Any]):
     root: Annotated[Any, Field(title='SolveContract')]
 
 
-class Team(RootModel[str]):
+class Team(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    name: Annotated[str, Field(min_length=1)]
+    rating: int
+
+
+class SolveSettings(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    timeLimitSeconds: Annotated[int, Field(ge=1, le=600)]
+    seed: Annotated[int, Field(ge=0)]
+    singleThread: Annotated[
+        bool,
+        Field(
+            description='One solver worker, so the same problem and seed give the same schedule (ADR-0006).'
+        ),
+    ]
+
+
+class Team1(RootModel[str]):
     root: Annotated[str, Field(min_length=1)]
+
+
+class HistoryGame(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    week: Annotated[int, Field(ge=1)]
+    field: Annotated[str, Field(min_length=1)]
+    timeslot: Annotated[str, Field(min_length=1)]
+    teams: Annotated[list[Team1], Field(max_length=2, min_length=2)]
 
 
 class FieldModel(RootModel[str]):
@@ -29,7 +61,19 @@ class SolveProblem(BaseModel):
     schemaVersion: Literal['1']
     teams: Annotated[list[Team], Field(min_length=2)]
     fields: Annotated[list[FieldModel], Field(min_length=1)]
-    timeslots: Annotated[list[Timeslot], Field(min_length=1)]
+    timeslots: Annotated[
+        list[Timeslot],
+        Field(
+            description='In start order; the last is the 11pm tier that 11pm balance counts.',
+            min_length=1,
+        ),
+    ]
+    history: Annotated[
+        list[HistoryGame],
+        Field(description='Every game in TUC before the Target week, played or not.'),
+    ]
+    ratingWindow: Annotated[int, Field(ge=0)]
+    settings: SolveSettings
 
 
 class Game(BaseModel):
@@ -38,7 +82,7 @@ class Game(BaseModel):
     )
     field: Annotated[str, Field(min_length=1)]
     timeslot: Annotated[str, Field(min_length=1)]
-    teams: Annotated[list[Team], Field(max_length=2, min_length=2)]
+    teams: Annotated[list[Team1], Field(max_length=2, min_length=2)]
 
 
 class ScheduleResult(BaseModel):
