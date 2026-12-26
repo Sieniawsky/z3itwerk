@@ -56,6 +56,7 @@ export default $config({
 
     const syncWorker = new sst.aws.Function("SyncWorker", {
       handler: "apps/web/app/sync-worker.handler",
+      runtime: "nodejs22.x",
       vpc,
       link: [database],
       timeout: "5 minutes",
@@ -67,6 +68,7 @@ export default $config({
 
     const runWorker = new sst.aws.Function("RunWorker", {
       handler: "apps/web/app/run-worker.handler",
+      runtime: "nodejs22.x",
       vpc,
       link: [database, engine],
       // Longer than the Engine's; runs still running after 15 minutes are marked failed.
@@ -77,6 +79,8 @@ export default $config({
 
     const web = new sst.aws.React("Web", {
       path: "apps/web",
+      // SST defaults to Node 20, which Lambda no longer supports; 22 matches .nvmrc and CI.
+      server: { runtime: "nodejs22.x" },
       vpc,
       link: [database, syncWorker, runWorker],
       permissions: [
