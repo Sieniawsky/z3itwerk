@@ -4,7 +4,7 @@
   "type": "module",
   "packageManager": "pnpm@10.23.0",
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "scripts": {
     "dev": "docker compose up -d && sst dev",
@@ -17,8 +17,8 @@
     "onlyBuiltDependencies": ["esbuild", "aws-sdk"]
   },
   "devDependencies": {
-    "@types/node": "^22.19.1",
-    "sst": "^3.17.25",
+    "@types/node": "^24.19.5",
+    "sst": "^4.17.2",
     "typescript": "^5.9.3"
   }
 }
