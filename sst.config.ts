@@ -84,7 +84,7 @@ export default $config({
       // SST defaults to Node 20, which Lambda no longer supports; 24 matches .nvmrc and CI.
       server: { runtime: "nodejs24.x" },
       vpc,
-      link: [database, syncWorker, runWorker],
+      link: [database, syncWorker, runWorker, engine],
       permissions: [
         {
           actions: ["secretsmanager:GetSecretValue"],

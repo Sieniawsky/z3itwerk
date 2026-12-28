@@ -2,7 +2,7 @@ import problemFixture from "../fixtures/thirty-team-problem.json" with { type: "
 import resultFixture from "../fixtures/thirty-team-result.json" with { type: "json" };
 import { parseSolveProblem, parseSolveResult } from "./validate";
 
-export { SchemaError, parseSolveProblem, parseSolveResult } from "./validate";
+export { SchemaError, parseScoreRequest, parseScoreResult, parseSolveProblem, parseSolveResult } from "./validate";
 export type {
   Diagnostics,
   Game,
@@ -11,6 +11,8 @@ export type {
   Objective,
   ScheduleResult,
   ScheduleScore,
+  ScoreRequest,
+  ScoreResult,
   PlayoffPin,
   SolveProblem,
   SolveResult,

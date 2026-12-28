@@ -29,7 +29,16 @@ describe("scheduler session", () => {
   });
 
   function deps(): AppDeps {
-    return { databaseUrl, passwordHash, sessionSecret, startSync: async () => undefined, startRun: async () => undefined };
+    return {
+      databaseUrl,
+      passwordHash,
+      sessionSecret,
+      startSync: async () => undefined,
+      startRun: async () => undefined,
+      score: async () => {
+        throw new Error("not scored here");
+      },
+    };
   }
 
   it("sends an anonymous visitor to the login page", async () => {

@@ -1,7 +1,10 @@
 import {
   parseSolveProblem,
   parseSolveResult,
+  type Game,
   type ScheduleScore,
+  type ScoreRequest,
+  type ScoreResult,
   type SolveProblem,
   type SolveResult,
   type Weights,
@@ -26,7 +29,12 @@ export type RunSummary = {
   targetWeek: number;
   status: RunStatus;
   startedAt: Date;
+  /** The Schedule a hand edit was made from; null for a Run's own. */
+  parentId: string | null;
 };
+
+/** A hand-edited Schedule: its games with the engine's score of them, and no objective since no solver ran. */
+export type EditedSchedule = ScoreResult & { games: Game[] };
 
 export type Run = RunSummary & {
   snapshotId: string;
@@ -36,7 +44,7 @@ export type Run = RunSummary & {
    * before version 3 has no Manual constraints, and its schedule no score or diagnostics.
    */
   problem: SolveProblem;
-  result: SolveResult | null;
+  result: SolveResult | EditedSchedule | null;
   error: string | null;
 };
 
@@ -183,7 +191,8 @@ export async function failRun(databaseUrl: string, runId: string, error: string)
   );
 }
 
-const summaryColumns = `id::text, target_week AS "targetWeek", status, started_at AS "startedAt"`;
+const summaryColumns = `id::text, target_week AS "targetWeek", status, started_at AS "startedAt",
+  parent_id::text AS "parentId"`;
 
 /** The league's Runs, newest first. */
 export async function listRuns(databaseUrl: string, leagueId: string): Promise<RunSummary[]> {
@@ -195,14 +204,16 @@ export async function listRuns(databaseUrl: string, leagueId: string): Promise<R
   return rows;
 }
 
-/** The league's Runs for one week, oldest first, with each schedule's score; null for no schedule or none stored. */
-export async function listWeekRuns(
-  databaseUrl: string,
-  leagueId: string,
-  targetWeek: number,
-): Promise<Array<RunSummary & { score: ScheduleScore | null }>> {
-  const { rows } = await poolFor(databaseUrl).query<RunSummary & { score: ScheduleScore | null }>(
-    `SELECT ${summaryColumns}, result->'score' AS score FROM runs WHERE league_id = $1 AND target_week = $2 ORDER BY id`,
+export type WeekRun = RunSummary & { score: ScheduleScore | null; brokenRules: string[] | null };
+
+/**
+ * The league's Runs and hand edits for one week, oldest first, with each schedule's score (null for no schedule or
+ * none stored) and a hand edit's broken Hard rules (null for a Run's own schedule, which never breaks one).
+ */
+export async function listWeekRuns(databaseUrl: string, leagueId: string, targetWeek: number): Promise<WeekRun[]> {
+  const { rows } = await poolFor(databaseUrl).query<WeekRun>(
+    `SELECT ${summaryColumns}, result->'score' AS score, result->'brokenRules' AS "brokenRules"
+     FROM runs WHERE league_id = $1 AND target_week = $2 ORDER BY id`,
     [leagueId, targetWeek],
   );
   return rows;
@@ -226,4 +237,21 @@ async function failStaleRuns(databaseUrl: string, leagueId: string): Promise<voi
      WHERE league_id = $1 AND status = 'running' AND started_at < now() - $2::interval`,
     [leagueId, staleAfter],
   );
+}
+
+/** Records hand-edited games as a new schedule, linked to its parent and scored by the engine; the parent is never changed. */
+export async function createEdit(
+  databaseUrl: string,
+  parent: Run,
+  games: Game[],
+  score: (request: ScoreRequest) => Promise<ScoreResult>,
+): Promise<string> {
+  const result: EditedSchedule = { games, ...(await score({ schemaVersion: "3", problem: parent.problem, games: games as ScoreRequest["games"] })) };
+  const { rows } = await poolFor(databaseUrl).query<{ id: string }>(
+    `INSERT INTO runs (league_id, snapshot_id, target_week, schema_version, problem, status, result, finished_at, parent_id)
+     SELECT league_id, snapshot_id, target_week, schema_version, problem, 'succeeded', $2, now(), id FROM runs WHERE id = $1
+     RETURNING id::text`,
+    [parent.id, result],
+  );
+  return rows[0]!.id;
 }

@@ -1,7 +1,7 @@
 import Ajv2020 from "ajv/dist/2020.js";
 import type { ValidateFunction } from "ajv";
 import schema from "../solve.schema.json" with { type: "json" };
-import type { SolveProblem, SolveResult } from "./generated/types";
+import type { ScoreRequest, ScoreResult, SolveProblem, SolveResult } from "./generated/types";
 
 const ajv = new Ajv2020({ allErrors: true, strict: true });
 ajv.addSchema(schema);
@@ -11,6 +11,12 @@ const validateProblem = mustCompile<SolveProblem>(
 );
 const validateResult = mustCompile<SolveResult>(
   "https://z3itwerk.local/schema/solve/v3.json#/$defs/SolveResult",
+);
+const validateScoreRequest = mustCompile<ScoreRequest>(
+  "https://z3itwerk.local/schema/solve/v3.json#/$defs/ScoreRequest",
+);
+const validateScoreResult = mustCompile<ScoreResult>(
+  "https://z3itwerk.local/schema/solve/v3.json#/$defs/ScoreResult",
 );
 
 export class SchemaError extends Error {
@@ -27,6 +33,16 @@ export function parseSolveProblem(value: unknown): SolveProblem {
 
 export function parseSolveResult(value: unknown): SolveResult {
   if (!validateResult(value)) fail(validateResult);
+  return value;
+}
+
+export function parseScoreRequest(value: unknown): ScoreRequest {
+  if (!validateScoreRequest(value)) fail(validateScoreRequest);
+  return value;
+}
+
+export function parseScoreResult(value: unknown): ScoreResult {
+  if (!validateScoreResult(value)) fail(validateScoreResult);
   return value;
 }
 
