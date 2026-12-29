@@ -72,7 +72,7 @@ function LeagueTabs({ league }: { league: League }) {
   const tabs = [
     ["", "Overview"],
     ["fairness", "Fairness"],
-    ...(league.past ? [] : [["generate", "Generate"]]),
+    ...(league.past ? [["backtests", "Backtest"]] : [["generate", "Generate"]]),
   ];
   return (
     <TabNav.Root mt="2" aria-label="League pages">

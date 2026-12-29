@@ -802,6 +802,133 @@
           "description": "Every Hard rule the Schedule breaks, hard Manual constraints included."
         }
       }
+    },
+    "MarginModel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "intercept",
+        "slope",
+        "sd"
+      ],
+      "description": "A simulated Game's winning margin: intercept + slope × (winner's Rating − loser's Rating), plus normal noise with standard deviation sd, rounded; a margin of 0 or less is a tie.",
+      "properties": {
+        "intercept": {
+          "type": "number"
+        },
+        "slope": {
+          "type": "number"
+        },
+        "sd": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "SimulateRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "teams",
+        "games",
+        "kFactor",
+        "marginModel",
+        "seed"
+      ],
+      "description": "Draws a Backtest week's Simulated results and updates Ratings with simple Elo (ADR-0007).",
+      "properties": {
+        "schemaVersion": {
+          "const": "3"
+        },
+        "teams": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "$ref": "#/$defs/Team"
+          },
+          "description": "Every Team with its Rating before the week."
+        },
+        "games": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/Game"
+          }
+        },
+        "kFactor": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "marginModel": {
+          "$ref": "#/$defs/MarginModel"
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "SimulatedResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "field",
+        "timeslot",
+        "teams",
+        "margin"
+      ],
+      "properties": {
+        "field": {
+          "type": "string",
+          "minLength": 1
+        },
+        "timeslot": {
+          "type": "string",
+          "minLength": 1
+        },
+        "teams": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "margin": {
+          "type": "integer",
+          "description": "The first team's score minus the second's: 0 is a tie."
+        }
+      }
+    },
+    "SimulateResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "results",
+        "teams"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": "3"
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SimulatedResult"
+          },
+          "description": "One per Game, in the request's order."
+        },
+        "teams": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Team"
+          },
+          "description": "Every Team with its Rating after the week, in the request's order."
+        }
+      }
     }
   }
 }

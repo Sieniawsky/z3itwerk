@@ -401,3 +401,68 @@ export interface ScoreResult {
    */
   brokenRules: string[];
 }
+/**
+ * A simulated Game's winning margin: intercept + slope × (winner's Rating − loser's Rating), plus normal noise with standard deviation sd, rounded; a margin of 0 or less is a tie.
+ *
+ * This interface was referenced by `SolveContract`'s JSON-Schema
+ * via the `definition` "MarginModel".
+ */
+export interface MarginModel {
+  intercept: number;
+  slope: number;
+  sd: number;
+}
+/**
+ * Draws a Backtest week's Simulated results and updates Ratings with simple Elo (ADR-0007).
+ *
+ * This interface was referenced by `SolveContract`'s JSON-Schema
+ * via the `definition` "SimulateRequest".
+ */
+export interface SimulateRequest {
+  schemaVersion: "3";
+  /**
+   * Every Team with its Rating before the week.
+   *
+   * @minItems 2
+   */
+  teams: [Team, Team, ...Team[]];
+  /**
+   * @minItems 1
+   */
+  games: [Game, ...Game[]];
+  kFactor: number;
+  marginModel: MarginModel;
+  seed: number;
+}
+/**
+ * This interface was referenced by `SolveContract`'s JSON-Schema
+ * via the `definition` "SimulatedResult".
+ */
+export interface SimulatedResult {
+  field: string;
+  timeslot: string;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  teams: [string, string];
+  /**
+   * The first team's score minus the second's: 0 is a tie.
+   */
+  margin: number;
+}
+/**
+ * This interface was referenced by `SolveContract`'s JSON-Schema
+ * via the `definition` "SimulateResult".
+ */
+export interface SimulateResult {
+  schemaVersion: "3";
+  /**
+   * One per Game, in the request's order.
+   */
+  results: SimulatedResult[];
+  /**
+   * Every Team with its Rating after the week, in the request's order.
+   */
+  teams: Team[];
+}

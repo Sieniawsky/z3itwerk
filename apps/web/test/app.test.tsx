@@ -35,6 +35,7 @@ describe("scheduler session", () => {
       sessionSecret,
       startSync: async () => undefined,
       startRun: async () => undefined,
+      startBacktest: async () => undefined,
       score: async () => {
         throw new Error("not scored here");
       },

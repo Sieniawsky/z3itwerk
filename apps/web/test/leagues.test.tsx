@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import type { ScoreRequest, ScoreResult, SolveProblem, SolveResult } from "@z3itwerk/schema";
+import type { ScoreRequest, ScoreResult, SimulateRequest, SimulateResult, SolveProblem, SolveResult } from "@z3itwerk/schema";
 import { LoginRequired, type SyncedLeague } from "@z3itwerk/scraper";
 import { Theme } from "@radix-ui/themes";
 import { createRoutesStub } from "react-router";
@@ -9,7 +9,10 @@ import type { AppDeps } from "../app/deps.server";
 import { hashPassword } from "../app/password.server";
 import { poolFor } from "../app/pool.server";
 import { runSync } from "../app/sync.server";
-import { loader as fairnessLoader } from "../app/routes/fairness";
+import FairnessPage, { loader as fairnessLoader } from "../app/routes/fairness";
+import BacktestsPage, { action as startBacktest, loader as backtestsPage } from "../app/routes/backtests";
+import { createBacktest, executeBacktestWeek } from "../app/backtests.server";
+import { findLeague } from "../app/leagues.server";
 import LeaguePage, { action as startSync, loader as dashboard } from "../app/routes/league";
 import { action as login } from "../app/routes/login";
 import { action as addLeague, loader as leagues } from "../app/routes/leagues";
@@ -33,6 +36,7 @@ function deps(overrides: Partial<AppDeps> = {}): AppDeps {
     sessionSecret,
     startSync: async () => undefined,
     startRun: async () => undefined,
+    startBacktest: async () => undefined,
     score: async () => scored(),
     ...overrides,
   };
@@ -1485,5 +1489,234 @@ describe("TUC weeks", () => {
     renderReview(shown, leagueId, runId);
     await screen.findByRole("table", { name: "Runs for week 3" });
     expect(screen.queryByRole("heading", { name: "TUC week" })).not.toBeInTheDocument();
+  });
+});
+
+describe("backtests", () => {
+  /** The engine's simulateWeek, faked: the first team wins every game by 8 and gains 5 points from the second. */
+  async function simulate(request: SimulateRequest): Promise<SimulateResult> {
+    const winners = new Set(request.games.map((game) => game.teams[0]));
+    const losers = new Set(request.games.map((game) => game.teams[1]));
+    return {
+      schemaVersion: "3",
+      results: request.games.map((game) => ({ ...game, margin: 8 })),
+      teams: request.teams.map((team) => ({
+        name: team.name,
+        rating: team.rating + (winners.has(team.name) ? 5 : losers.has(team.name) ? -5 : 0),
+      })),
+    };
+  }
+
+  async function pastLeague(): Promise<string> {
+    const leagueId = await newLeague({ past: "on" });
+    await syncWith(leagueId, tucLeague());
+    return leagueId;
+  }
+
+  async function requestBacktest(leagueId: string, fields: Record<string, string> = {}, started: Array<[string, number]> = []) {
+    return startBacktest(
+      { request: form(`http://localhost/leagues/${leagueId}/backtests`, fields), params: { leagueId } },
+      deps({ startBacktest: async (id, weeks) => void started.push([id, weeks]) }),
+    );
+  }
+
+  async function backtestsOf(leagueId: string) {
+    const shown = await backtestsPage({ request: get(`http://localhost/leagues/${leagueId}/backtests`), params: { leagueId } }, deps());
+    if (shown instanceof Response) throw new Error("expected the backtest page");
+    return shown;
+  }
+
+  /** Runs the backtest's weeks as Step Functions would, collecting the engine calls. */
+  async function runWeeks(backtestId: string, solve = async (problem: SolveProblem) => pairInOrder(problem)) {
+    const problems: SolveProblem[] = [];
+    const draws: SimulateRequest[] = [];
+    const engine = {
+      solve: async (problem: SolveProblem) => (problems.push(problem), solve(problem)),
+      simulate: async (request: SimulateRequest) => (draws.push(request), simulate(request)),
+    };
+    for (let step = 0; step < 20 && !(await executeBacktestWeek(databaseUrl, backtestId, engine)).done; step++);
+    return { problems, draws };
+  }
+
+  it("fits the K-factor and margin model from the past league, and starts a backtest with an editable K-factor", async () => {
+    const leagueId = await pastLeague();
+    const page = await backtestsOf(leagueId);
+    // Every week-1 home team started 23 below its opponent (expected 0.467), won, and gained 9: K = 9 / 0.533.
+    expect(page.fit?.kFactor).toBe(16.9);
+    // All 15 week-1 games were won by 3 at the same rating gap: a flat margin of 3 with no spread.
+    expect(page.fit?.marginModel).toEqual({ intercept: 3, slope: 0, sd: 0 });
+
+    const started: Array<[string, number]> = [];
+    const response = await requestBacktest(leagueId, {}, started);
+    expect(response).toEqual({ started: started[0]![0] });
+    // A 10-week season's 3 Playoff weeks are skipped.
+    expect(started[0]![1]).toBe(7);
+    await requestBacktest(leagueId, { kFactor: "24" }, started);
+    const bad = refusal(await requestBacktest(leagueId, { kFactor: "fast" }, started));
+    expect(bad.init?.status).toBe(400);
+    expect(bad.data).toEqual({ error: "The K-factor must be a positive number." });
+
+    const { backtests } = await backtestsOf(leagueId);
+    expect(backtests.map((backtest) => [backtest.kFactor, backtest.status, backtest.weeks])).toEqual([
+      [24, "running", 0],
+      [16.9, "running", 0],
+    ]);
+  });
+
+  it("refuses an active league or one that has not been synced", async () => {
+    const active = await newLeague();
+    await syncWith(active, tucLeague());
+    const started: Array<[string, number]> = [];
+    const refused = refusal(await requestBacktest(active, {}, started));
+    expect(refused.init?.status).toBe(403);
+    expect(refused.data).toEqual({ error: "Only a past league can be backtested." });
+
+    const unsynced = await newLeague({ past: "on", tucUrl: eastUrl });
+    expect(refusal(await requestBacktest(unsynced, {}, started)).data).toEqual({
+      error: "Sync the league before backtesting it.",
+    });
+    expect(started).toEqual([]);
+  });
+
+  it("runs every regular-season week in order on its own simulated history, recording results and ratings", async () => {
+    const leagueId = await pastLeague();
+    const started: Array<[string, number]> = [];
+    await requestBacktest(leagueId, {}, started);
+    const backtestId = started[0]![0];
+
+    const { problems, draws } = await runWeeks(backtestId);
+
+    expect(problems.map((problem) => problem.targetWeek)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    // Week 1 starts from week-1 ratings (Team 1: 1500 now, less week 1's 9 points), with no history or constraints.
+    expect(problems[0]!.teams.find((team) => team.name === "Team 1")).toEqual({ name: "Team 1", rating: 1491 });
+    expect(problems[0]).toMatchObject({ history: [], constraints: [], regularSeasonWeeks: 7, fields: ["LAM A", "LAM B", "LAM C"] });
+    // Week 2 is solved on week 1's simulated games and ratings: Team 1 played Team 10 first and won.
+    expect(problems[1]!.history).toHaveLength(15);
+    expect(problems[1]!.history[0]).toEqual({ week: 1, field: "LAM A", timeslot: "19:00", teams: ["Team 1", "Team 10"] });
+    expect(problems[1]!.teams.find((team) => team.name === "Team 1")!.rating).toBe(1496);
+    expect(problems[6]!.history).toHaveLength(90);
+    expect(draws.map((draw) => [draw.kFactor, draw.seed])).toEqual(
+      [1, 2, 3, 4, 5, 6, 7].map((week) => [16.9, 1000 + week]),
+    );
+    expect(draws[0]!.marginModel).toEqual({ intercept: 3, slope: 0, sd: 0 });
+
+    const [backtest] = (await backtestsOf(leagueId)).backtests;
+    expect(backtest).toMatchObject({ status: "succeeded", weeks: 7, regularSeasonWeeks: 7 });
+    // Once done, further steps do nothing.
+    expect((await runWeeks(backtestId)).problems).toEqual([]);
+  });
+
+  it("stops with a failure when a week has no valid schedule or the engine fails", async () => {
+    const leagueId = await pastLeague();
+    const started: Array<[string, number]> = [];
+    await requestBacktest(leagueId, {}, started);
+    await requestBacktest(leagueId, {}, started);
+
+    const { problems } = await runWeeks(started[0]![0], async (problem) =>
+      problem.targetWeek === 2 ? { schemaVersion: "3", rules: ["11pm balance"] } : pairInOrder(problem),
+    );
+    expect(problems).toHaveLength(2);
+    await runWeeks(started[1]![0], async () => {
+      throw new Error("Engine timed out");
+    });
+
+    const { backtests } = await backtestsOf(leagueId);
+    expect(backtests.map((backtest) => [backtest.status, backtest.weeks, backtest.error])).toEqual([
+      ["failed", 0, "Engine timed out"],
+      ["failed", 1, "Week 2 has no valid schedule. These rules conflict: 11pm balance."],
+    ]);
+  });
+
+  it("never feeds a live problem or the live views", async () => {
+    // Bypasses the past-league check, so a live run could pick backtest data up if it were looking.
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    const backtestId = (await createBacktest(databaseUrl, (await findLeague(databaseUrl, leagueId))!))!;
+    await runWeeks(backtestId);
+
+    const runId = await startedRun(leagueId);
+    const { run, weekRuns, tucWeek } = await runOf(leagueId, runId);
+    // Only TUC's weeks 1 and 2 are history, and ratings are TUC's, not simulated.
+    expect(run.problem.history).toHaveLength(30);
+    expect(run.problem.history[0]!.teams).toEqual(["Team 1", "Team 2"]);
+    expect(run.problem.teams.find((team) => team.name === "Team 1")).toEqual({ name: "Team 1", rating: 1500 });
+    expect(weekRuns.map((other) => other.id)).toEqual([runId]);
+    expect(tucWeek).toBeNull();
+
+    const live = await fairnessOf(leagueId);
+    expect(live.teams.find((team) => team.name === "Team 1")).toMatchObject({
+      rating: 1500,
+      scoredGames: 1,
+      historySource: "rating points",
+      rematches: [{ opponent: "Team 2", games: 2 }],
+    });
+  });
+
+  async function fairnessOf(leagueId: string, backtestId?: string) {
+    const shown = await fairnessLoader(
+      { request: get(`http://localhost/leagues/${leagueId}/fairness`), params: { leagueId, backtestId } },
+      deps(),
+    );
+    if (shown instanceof Response) throw new Error("expected the fairness page");
+    return shown;
+  }
+
+  it("shows backtest weeks in the Review and Fairness views", async () => {
+    const leagueId = await pastLeague();
+    const started: Array<[string, number]> = [];
+    await requestBacktest(leagueId, {}, started);
+    const backtestId = started[0]![0];
+    await runWeeks(backtestId);
+
+    const params = { leagueId, backtestId, week: "2" };
+    const week = await review({ request: get(`http://localhost/leagues/${leagueId}/backtests/${backtestId}/weeks/2`), params }, deps());
+    if (week instanceof Response) throw new Error("expected the review page");
+    expect(week.run).toMatchObject({ targetWeek: 2, status: "succeeded" });
+    expect(week.tucWeek).toBeNull();
+    const Review = createRoutesStub([{ path: "/leagues/:leagueId/backtests/:backtestId/weeks/:week", Component: ReviewPage, loader: () => week }]);
+    render(<Review initialEntries={[`/leagues/${leagueId}/backtests/${backtestId}/weeks/2`]} />);
+    expect(await screen.findByRole("cell", { name: "Team 1 vs Team 10" })).toBeInTheDocument();
+    expect(screen.getByRole("rowheader", { name: `Backtest ${backtestId}` })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Swap games" })).not.toBeInTheDocument();
+    cleanup();
+
+    await expect(
+      review({ request: get("http://localhost/"), params: { ...params, week: "8" } }, deps()),
+    ).rejects.toMatchObject({ init: { status: 404 } });
+
+    const shown = await fairnessOf(leagueId, backtestId);
+    // Team 1 met Team 10 in all 7 simulated weeks, won each by 8 (a blowout) and gained 5 a week.
+    expect(shown.teams.find((team) => team.name === "Team 1")).toMatchObject({
+      rating: 1526,
+      timeslots: { "19:00": 7 },
+      rematches: [{ opponent: "Team 10", games: 7 }],
+      blowouts: 7,
+      scoredGames: 7,
+      historySource: "simulated",
+    });
+    expect(shown.teams.find((team) => team.name === "Team 1")!.history.slice(0, 3)).toEqual([
+      { week: 0, rating: 1491 },
+      { week: 1, rating: 1496 },
+      { week: 2, rating: 1501 },
+    ]);
+    const Fairness = createRoutesStub([{ path: "/leagues/:leagueId/backtests/:backtestId/fairness", Component: FairnessPage, loader: () => shown }]);
+    render(<Fairness initialEntries={[`/leagues/${leagueId}/backtests/${backtestId}/fairness`]} />);
+    expect(await screen.findByRole("heading", { name: `Fairness · Backtest ${backtestId}` })).toBeInTheDocument();
+  });
+
+  it("lists each backtest's weeks and fairness on a past league's Backtest page", async () => {
+    const leagueId = await pastLeague();
+    const started: Array<[string, number]> = [];
+    await requestBacktest(leagueId, {}, started);
+    await runWeeks(started[0]![0]);
+    const shown = await backtestsOf(leagueId);
+    const Stub = createRoutesStub([{ path: "/leagues/:leagueId/backtests", Component: BacktestsPage, loader: () => shown }]);
+    render(<Stub initialEntries={[`/leagues/${leagueId}/backtests`]} />);
+    expect(await screen.findByRole("link", { name: "W7" })).toHaveAttribute(
+      "href",
+      `/leagues/${leagueId}/backtests/${started[0]![0]}/weeks/7`,
+    );
+    expect(screen.getByRole("link", { name: "Fairness" })).toHaveAttribute("href", `/leagues/${leagueId}/backtests/${started[0]![0]}/fairness`);
+    expect(screen.getByRole("textbox", { name: "K-factor" })).toHaveValue("16.9");
   });
 });

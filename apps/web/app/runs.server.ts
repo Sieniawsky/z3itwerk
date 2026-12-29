@@ -50,7 +50,7 @@ export type Run = RunSummary & {
 
 /** The solver runs with a fixed seed (ADR-0006). */
 const seed = 1;
-const defaultTimeLimitSeconds = 60;
+export const defaultTimeLimitSeconds = 60;
 const maxTimeLimitSeconds = 600;
 /** The last three Weeks of every League are Playoff weeks, which playoff runs schedule. */
 export const playoffWeeks = 3;
@@ -118,7 +118,7 @@ export async function createRun(
 }
 
 /** The engine input for the Target week, built only from the given Sync snapshot (ADR-0002). */
-async function buildProblem(
+export async function buildProblem(
   databaseUrl: string,
   league: League,
   snapshotId: string,

@@ -79,6 +79,44 @@ export default $config({
       environment: $dev ? { ENGINE: "subprocess" } : {},
     });
 
+    const backtestWorker = new sst.aws.Function("BacktestWorker", {
+      handler: "apps/web/app/backtest-worker.handler",
+      runtime: "nodejs24.x",
+      vpc,
+      link: [database, engine],
+      // One Week: a solve of up to 10 minutes, then simulateWeek.
+      timeout: "13 minutes",
+      retries: 0,
+      environment: $dev ? { ENGINE: "subprocess" } : {},
+    });
+
+    // A Backtest's Weeks run one at a time, in order: each solves, simulates and records the backtest's next Week.
+    // A Map rather than a loop, which SST's state builder cannot express.
+    const start = sst.aws.StepFunctions.pass({
+      name: "Start",
+      assign: { backtestId: "{% $states.input.backtestId %}" },
+    });
+    const weeks = sst.aws.StepFunctions.map({
+      name: "Weeks",
+      items: "{% [1..$states.input.weeks] %}",
+      maxConcurrency: 1,
+      processor: sst.aws.StepFunctions.lambdaInvoke({
+        name: "Week",
+        function: backtestWorker,
+        payload: { backtestId: "{% $backtestId %}" },
+      }),
+    });
+    // A step that dies (a timeout, say) cannot record its own failure.
+    const recordFailure = sst.aws.StepFunctions.lambdaInvoke({
+      name: "RecordFailure",
+      function: backtestWorker,
+      payload: { backtestId: "{% $backtestId %}", error: "{% $states.input.Cause %}" },
+    });
+    weeks.catch(recordFailure.next(sst.aws.StepFunctions.fail({ name: "Failed" })));
+    const backtest = new sst.aws.StepFunctions("Backtest", {
+      definition: start.next(weeks).next(sst.aws.StepFunctions.succeed({ name: "Done" })),
+    });
+
     const web = new sst.aws.React("Web", {
       path: "apps/web",
       // SST defaults to Node 20, which Lambda no longer supports; 24 matches .nvmrc and CI.
@@ -90,8 +128,10 @@ export default $config({
           actions: ["secretsmanager:GetSecretValue"],
           resources: [adminPasswordHash.arn, sessionSecret.arn],
         },
+        { actions: ["states:StartExecution"], resources: [backtest.arn] },
       ],
       environment: {
+        BACKTEST_STATE_MACHINE_ARN: backtest.arn,
         ADMIN_PASSWORD_SECRET_ID: adminPasswordHash.name,
         SESSION_SECRET_ID: sessionSecret.name,
         ...($dev ? { ENGINE: "subprocess" } : {}),
