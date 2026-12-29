@@ -4,6 +4,16 @@
 from typing import Any
 
 class Resource:
+    class AlertRecipient:
+        type: str
+        value: str
+    class AlertSender:
+        type: str
+        value: str
+    class Alerts:
+        configSet: str
+        sender: str
+        type: str
     class App:
         name: str
         stage: str
@@ -24,6 +34,9 @@ class Resource:
         type: str
         username: str
     class Engine:
+        name: str
+        type: str
+    class PipelineWorker:
         name: str
         type: str
     class RunWorker:
