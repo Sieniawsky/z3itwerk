@@ -11,6 +11,15 @@ export const softGoals: Array<[keyof Weights, string]> = [
   ["fieldBalance", "Field balance"],
 ];
 
+/** The Schedule score's sub-scores, in the order the score weighs them. */
+export const subScores = [
+  ["lateBalance", "10pm + 11pm balance"],
+  ["timeslotBalance", "7, 8 and 9pm balance"],
+  ["ratingCloseness", "Rating closeness"],
+  ["rematches", "Rematches"],
+  ["fieldBalance", "Field balance"],
+] as const;
+
 export const maxWeight = 10;
 
 /** Slider weights multiply each goal's built-in unit (solver UNIT), so equal sliders do not mean equal pull. */

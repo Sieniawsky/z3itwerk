@@ -85,16 +85,17 @@ export async function fairness(
 }
 
 /**
- * Fairness of a Backtest's simulated season, from its own games and Ratings instead of any Sync snapshot (ADR-0007);
+ * Fairness of a Backtest Seed's simulated season, from its own games and Ratings instead of any Sync snapshot (ADR-0007);
  * null if the league has no such backtest. Teams are identified by name.
  */
 export async function backtestFairness(
   databaseUrl: string,
   leagueId: string,
   backtestId: string,
+  seed: string,
   blowoutThreshold: number,
 ): Promise<Fairness | null> {
-  const season = await backtestSeason(databaseUrl, leagueId, backtestId);
+  const season = await backtestSeason(databaseUrl, leagueId, backtestId, seed);
   if (!season) return null;
   const ratings = [season.problem.teams, ...season.weeks.map((week) => week.teams)];
   const games = season.weeks.flatMap((week, index) =>
@@ -108,7 +109,7 @@ export async function backtestFairness(
     })),
   );
   return {
-    leagueName: `Backtest ${backtestId}`,
+    leagueName: `Backtest ${backtestId}, seed ${seed}`,
     teams: summarize(
       ratings.at(-1)!.map((team) => ({ tucId: team.name, name: team.name, rating: team.rating })),
       games,

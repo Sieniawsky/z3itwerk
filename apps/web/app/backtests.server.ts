@@ -3,15 +3,19 @@ import {
   parseSolveProblem,
   parseSolveResult,
   type MarginModel,
+  type ScheduleScore,
+  type ScoreRequest,
+  type ScoreResult,
   type SimulateRequest,
   type SimulateResult,
   type SolveProblem,
   type SolveResult,
 } from "@z3itwerk/schema";
 import { defaultKFactor, fitBacktest, type BacktestFit, type FitGame } from "./backtest-fit";
+import { metrics, seasonMetrics, spread, type Metric, type SeasonWeek, type Spread } from "./backtest-report";
 import type { League } from "./leagues.server";
 import { poolFor } from "./pool.server";
-import { buildProblem, defaultTimeLimitSeconds, latestSnapshot, type Run } from "./runs.server";
+import { buildProblem, defaultTimeLimitSeconds, latestSnapshot, playoffWeeks, tucWeek, type Run } from "./runs.server";
 
 export type BacktestStatus = "running" | "succeeded" | "failed";
 
@@ -20,21 +24,27 @@ export type BacktestEngine = {
   simulate: (request: SimulateRequest) => Promise<SimulateResult>;
 };
 
+export type SeedProgress = {
+  seed: number;
+  status: BacktestStatus;
+  /** Weeks simulated so far, of the Regular season's. */
+  weeks: number;
+  error: string | null;
+};
+
 export type BacktestSummary = {
   id: string;
+  /** Running while any Seed runs; then succeeded if any Seed did, else failed. */
   status: BacktestStatus;
   kFactor: number;
   marginModel: MarginModel;
-  seed: number;
-  /** Weeks simulated so far, of the Regular season's. */
-  weeks: number;
   regularSeasonWeeks: number;
-  error: string | null;
   startedAt: Date;
+  seeds: SeedProgress[];
 };
 
-/** A single-seed Backtest's one Seed. */
-const seed = 1;
+export const defaultSeeds = 5;
+export const maxSeeds = 20;
 /** Longer than a Regular season of 10-minute solves: a backtest still running after this has died. */
 const staleAfter = "3 hours";
 
@@ -56,19 +66,35 @@ export async function backtestFit(databaseUrl: string, leagueId: string): Promis
   return { ...fitBacktest(teams, games), snapshotId: snapshot.id };
 }
 
-/** Reads the Backtest form's K-factor: blank means the fitted one, or the default when fitting failed. */
-export function parseBacktestForm(form: FormData, fitted: number | null): { kFactor: number } | { error: string } {
+/**
+ * Reads the Backtest form's K-factor and Seed count: a blank K-factor means the fitted one, or the default when fitting
+ * failed; a blank seed count means the default.
+ */
+export function parseBacktestForm(
+  form: FormData,
+  fitted: number | null,
+): { kFactor: number; seeds: number } | { error: string } {
   const value = String(form.get("kFactor") ?? "").trim();
-  if (value === "") return { kFactor: fitted ?? defaultKFactor };
-  const kFactor = Number(value);
-  return /^\d+(\.\d+)?$/.test(value) && kFactor > 0 ? { kFactor } : { error: "The K-factor must be a positive number." };
+  const kFactor = value === "" ? (fitted ?? defaultKFactor) : Number(value);
+  if (value !== "" && !(/^\d+(\.\d+)?$/.test(value) && kFactor > 0)) return { error: "The K-factor must be a positive number." };
+  const count = String(form.get("seeds") ?? "").trim();
+  const seeds = count === "" ? defaultSeeds : Number(count);
+  if (!/^\d*$/.test(count) || seeds < 1 || seeds > maxSeeds) {
+    return { error: `The seed count must be a whole number from 1 to ${maxSeeds}.` };
+  }
+  return { kFactor, seeds };
 }
 
 /**
  * Records a running Backtest of the league's Regular season from its latest Sync snapshot: its teams at their week-1
  * Ratings, with no history and no Manual constraints. Returns null before the league's first sync.
  */
-export async function createBacktest(databaseUrl: string, league: League, kFactor?: number): Promise<string | null> {
+export async function createBacktest(
+  databaseUrl: string,
+  league: League,
+  kFactor?: number,
+  seeds = defaultSeeds,
+): Promise<string | null> {
   const fit = await backtestFit(databaseUrl, league.id);
   if (!fit) return null;
   const pool = poolFor(databaseUrl);
@@ -81,7 +107,8 @@ export async function createBacktest(databaseUrl: string, league: League, kFacto
     targetWeek: 1,
     ratingWindow: league.ratingWindow,
     timeLimitSeconds: defaultTimeLimitSeconds,
-    singleThread: false,
+    // So a re-run with the same seeds solves the same schedules (ADR-0006), unless a solve stops at its time limit.
+    singleThread: true,
     weights: league.weights,
   });
   const problem = parseSolveProblem({
@@ -90,34 +117,43 @@ export async function createBacktest(databaseUrl: string, league: League, kFacto
     constraints: [],
   });
   const { rows } = await pool.query<{ id: string }>(
-    `INSERT INTO backtests (league_id, snapshot_id, k_factor, margin_model, seed, problem, status)
-     VALUES ($1, $2, $3, $4, $5, $6, 'running') RETURNING id::text`,
-    [league.id, fit.snapshotId, kFactor ?? fit.kFactor ?? defaultKFactor, fit.marginModel, seed, problem],
+    // Seeds 1 to n, so a backtest with the same count and inputs draws the same Simulated results.
+    `WITH backtest AS (
+       INSERT INTO backtests (league_id, snapshot_id, k_factor, margin_model, problem)
+       VALUES ($1, $2, $3, $4, $5) RETURNING id
+     ), seeds AS (
+       INSERT INTO backtest_seeds (backtest_id, seed, status)
+       SELECT id, generate_series(1, $6::int), 'running' FROM backtest
+     )
+     SELECT id::text FROM backtest`,
+    [league.id, fit.snapshotId, kFactor ?? fit.kFactor ?? defaultKFactor, fit.marginModel, problem, seeds],
   );
   return rows[0]!.id;
 }
 
 /**
- * Runs the Backtest's next Week: solve on its simulated history, simulate the schedule's results, then record both.
- * Step Functions calls it once per Regular season week, in order; any failure marks the backtest failed, after which
- * further calls do nothing. Reports whether the backtest is done.
+ * Runs the Seed's next Week: solve on its simulated history, simulate the schedule's results, then record both.
+ * Step Functions calls it once per Regular season week, in order, for each seed in parallel; any failure marks that
+ * seed failed, after which further calls for it do nothing. Reports whether the seed is done.
  */
 export async function executeBacktestWeek(
   databaseUrl: string,
   backtestId: string,
+  seed: number,
   engine: BacktestEngine,
 ): Promise<{ done: boolean }> {
   const pool = poolFor(databaseUrl);
-  const { rows } = await pool.query<{ problem: SolveProblem; kFactor: number; marginModel: MarginModel; seed: number }>(
-    `SELECT problem, k_factor AS "kFactor", margin_model AS "marginModel", seed
-     FROM backtests WHERE id = $1 AND status = 'running'`,
-    [backtestId],
+  const { rows } = await pool.query<{ problem: SolveProblem; kFactor: number; marginModel: MarginModel }>(
+    `SELECT problem, k_factor AS "kFactor", margin_model AS "marginModel"
+     FROM backtests b JOIN backtest_seeds s ON s.backtest_id = b.id
+     WHERE b.id = $1 AND s.seed = $2 AND s.status = 'running'`,
+    [backtestId, seed],
   );
   const backtest = rows[0];
   if (!backtest) return { done: true };
   const { rows: weeks } = await pool.query<{ simulated: SimulateResult }>(
-    "SELECT simulated FROM backtest_weeks WHERE backtest_id = $1 ORDER BY week",
-    [backtestId],
+    "SELECT simulated FROM backtest_weeks WHERE backtest_id = $1 AND seed = $2 ORDER BY week",
+    [backtestId, seed],
   );
   const week = weeks.length + 1;
   try {
@@ -139,28 +175,32 @@ export async function executeBacktestWeek(
         kFactor: backtest.kFactor,
         marginModel: backtest.marginModel,
         // A different but reproducible draw each week.
-        seed: backtest.seed * 1000 + week,
+        seed: seed * 1000 + week,
       }),
     );
     await pool.query(
-      "INSERT INTO backtest_weeks (backtest_id, week, problem, result, simulated) VALUES ($1, $2, $3, $4, $5)",
-      [backtestId, week, problem, result, simulated],
+      "INSERT INTO backtest_weeks (backtest_id, seed, week, problem, result, simulated) VALUES ($1, $2, $3, $4, $5, $6)",
+      [backtestId, seed, week, problem, result, simulated],
     );
   } catch (error) {
-    await failBacktest(databaseUrl, backtestId, (error as Error).message);
+    await failBacktest(databaseUrl, backtestId, (error as Error).message, seed);
     return { done: true };
   }
   if (week < backtest.problem.regularSeasonWeeks) return { done: false };
-  await pool.query("UPDATE backtests SET status = 'succeeded', finished_at = now() WHERE id = $1 AND status = 'running'", [
-    backtestId,
-  ]);
+  await pool.query(
+    `UPDATE backtest_seeds SET status = 'succeeded', finished_at = now()
+     WHERE backtest_id = $1 AND seed = $2 AND status = 'running'`,
+    [backtestId, seed],
+  );
   return { done: true };
 }
 
-export async function failBacktest(databaseUrl: string, backtestId: string, error: string): Promise<void> {
+/** Marks the running Seed failed, or every running seed of the backtest when no seed is given. */
+export async function failBacktest(databaseUrl: string, backtestId: string, error: string, seed?: number): Promise<void> {
   await poolFor(databaseUrl).query(
-    "UPDATE backtests SET status = 'failed', error = $2, finished_at = now() WHERE id = $1 AND status = 'running'",
-    [backtestId, error],
+    `UPDATE backtest_seeds SET status = 'failed', error = $2, finished_at = now()
+     WHERE backtest_id = $1 AND ($3::int IS NULL OR seed = $3) AND status = 'running'`,
+    [backtestId, error, seed ?? null],
   );
 }
 
@@ -168,50 +208,143 @@ export async function failBacktest(databaseUrl: string, backtestId: string, erro
 export async function listBacktests(databaseUrl: string, leagueId: string): Promise<BacktestSummary[]> {
   const pool = poolFor(databaseUrl);
   await pool.query(
-    `UPDATE backtests SET status = 'failed', error = 'The backtest stopped without finishing.', finished_at = now()
-     WHERE league_id = $1 AND status = 'running' AND started_at < now() - $2::interval`,
+    `UPDATE backtest_seeds s SET status = 'failed', error = 'The backtest stopped without finishing.', finished_at = now()
+     FROM backtests b
+     WHERE b.id = s.backtest_id AND b.league_id = $1 AND s.status = 'running' AND b.started_at < now() - $2::interval`,
     [leagueId, staleAfter],
   );
-  const { rows } = await pool.query<BacktestSummary>(
-    `SELECT id::text, status, k_factor AS "kFactor", margin_model AS "marginModel", seed,
-       (SELECT count(*)::int FROM backtest_weeks w WHERE w.backtest_id = b.id) AS weeks,
-       (problem->>'regularSeasonWeeks')::int AS "regularSeasonWeeks", error, started_at AS "startedAt"
+  const { rows } = await pool.query<Omit<BacktestSummary, "status">>(
+    `SELECT id::text, k_factor AS "kFactor", margin_model AS "marginModel",
+       (problem->>'regularSeasonWeeks')::int AS "regularSeasonWeeks", started_at AS "startedAt",
+       (SELECT json_agg(json_build_object('seed', s.seed, 'status', s.status, 'error', s.error,
+          'weeks', (SELECT count(*)::int FROM backtest_weeks w WHERE w.backtest_id = s.backtest_id AND w.seed = s.seed))
+          ORDER BY s.seed)
+        FROM backtest_seeds s WHERE s.backtest_id = b.id) AS seeds
      FROM backtests b WHERE league_id = $1 ORDER BY id DESC`,
     [leagueId],
   );
-  return rows;
+  return rows.map((row) => ({ ...row, status: overallStatus(row.seeds) }));
 }
 
-/** One simulated Week, shaped as a Run so the Review page can show it; null if the backtest has no such week. */
-export async function backtestWeek(databaseUrl: string, leagueId: string, backtestId: string, week: string): Promise<Run | null> {
-  if (!/^\d+$/.test(backtestId) || !/^\d+$/.test(week)) return null;
+function overallStatus(seeds: SeedProgress[]): BacktestStatus {
+  if (seeds.some((seed) => seed.status === "running")) return "running";
+  return seeds.some((seed) => seed.status === "succeeded") ? "succeeded" : "failed";
+}
+
+/** One Seed's simulated Week, shaped as a Run so the Review page can show it; null if the backtest has no such week. */
+export async function backtestWeek(
+  databaseUrl: string,
+  leagueId: string,
+  backtestId: string,
+  seed: string,
+  week: string,
+): Promise<Run | null> {
+  if (![backtestId, seed, week].every((value) => /^\d+$/.test(value))) return null;
   const { rows } = await poolFor(databaseUrl).query<Run>(
     `SELECT w.week::text AS id, w.week AS "targetWeek", 'succeeded' AS status, b.started_at AS "startedAt",
        NULL AS "parentId", b.snapshot_id::text AS "snapshotId", w.problem->>'schemaVersion' AS "schemaVersion",
        w.problem, w.result, NULL AS error
      FROM backtest_weeks w JOIN backtests b ON b.id = w.backtest_id
-     WHERE b.league_id = $1 AND b.id = $2 AND w.week = $3`,
-    [leagueId, backtestId, week],
+     WHERE b.league_id = $1 AND b.id = $2 AND w.seed = $3 AND w.week = $4`,
+    [leagueId, backtestId, seed, week],
   );
   return rows[0] ?? null;
 }
 
-/** The Backtest's simulated Weeks in order, with its week-1 problem; null if the league has no such backtest. */
+/** The Seed's simulated Weeks in order, with the backtest's week-1 problem; null if the league has no such seed. */
 export async function backtestSeason(
   databaseUrl: string,
   leagueId: string,
   backtestId: string,
+  seed: string,
 ): Promise<{ problem: SolveProblem; weeks: SimulateResult[] } | null> {
-  if (!/^\d+$/.test(backtestId)) return null;
+  if (!/^\d+$/.test(backtestId) || !/^\d+$/.test(seed)) return null;
   const pool = poolFor(databaseUrl);
   const { rows } = await pool.query<{ problem: SolveProblem }>(
-    "SELECT problem FROM backtests WHERE league_id = $1 AND id = $2",
-    [leagueId, backtestId],
+    `SELECT problem FROM backtests b JOIN backtest_seeds s ON s.backtest_id = b.id
+     WHERE b.league_id = $1 AND b.id = $2 AND s.seed = $3`,
+    [leagueId, backtestId, seed],
   );
   if (!rows[0]) return null;
   const { rows: weeks } = await pool.query<{ simulated: SimulateResult }>(
-    "SELECT simulated FROM backtest_weeks WHERE backtest_id = $1 ORDER BY week",
-    [backtestId],
+    "SELECT simulated FROM backtest_weeks WHERE backtest_id = $1 AND seed = $2 ORDER BY week",
+    [backtestId, seed],
   );
   return { problem: rows[0].problem, weeks: weeks.map((week) => week.simulated) };
+}
+
+export type BacktestReport = {
+  backtest: BacktestSummary;
+  /** Succeeded Seeds, which the report covers; failed and running seeds are left out. */
+  seedsCounted: number;
+  rows: Array<{ metric: Metric | "weeklyScore"; label: string; seeds: Spread | null; real: number | null }>;
+};
+
+/**
+ * Each metric's mean and spread across the Backtest's succeeded Seeds, next to the real TUC Regular season's value from
+ * the league's latest Sync snapshot, scored by the same score operation. The last row spreads every weekly Schedule
+ * score of every succeeded seed. Null if the league has no such backtest.
+ */
+export async function backtestReport(
+  databaseUrl: string,
+  league: League,
+  backtestId: string,
+  score: (request: ScoreRequest) => Promise<ScoreResult>,
+): Promise<BacktestReport | null> {
+  const backtest = (await listBacktests(databaseUrl, league.id)).find((candidate) => candidate.id === backtestId);
+  if (!backtest) return null;
+  const pool = poolFor(databaseUrl);
+  const { rows } = await pool.query<{ seed: number; result: SolveResult & { score: ScheduleScore }; simulated: SimulateResult }>(
+    `SELECT w.seed, w.result, w.simulated FROM backtest_weeks w
+     JOIN backtest_seeds s ON s.backtest_id = w.backtest_id AND s.seed = w.seed
+     WHERE w.backtest_id = $1 AND s.status = 'succeeded' ORDER BY w.seed, w.week`,
+    [backtestId],
+  );
+  const seasons = new Map<number, SeasonWeek[]>();
+  for (const row of rows) {
+    seasons.set(row.seed, [...(seasons.get(row.seed) ?? []), { score: row.result.score, games: row.simulated.results }]);
+  }
+  const simulated = [...seasons.values()].map((weeks) => seasonMetrics(weeks, league.blowoutThreshold));
+  const real = seasonMetrics(await realSeason(databaseUrl, league, score), league.blowoutThreshold);
+  return {
+    backtest,
+    seedsCounted: seasons.size,
+    rows: [
+      ...metrics.map(([metric, label]) => ({
+        metric,
+        label,
+        seeds: spread(simulated.flatMap((values) => (values[metric] === null ? [] : [values[metric]]))),
+        real: real[metric],
+      })),
+      {
+        metric: "weeklyScore" as const,
+        label: "Weekly schedule score",
+        seeds: spread(rows.map((row) => row.result.score.value)),
+        real: real.scheduleScore,
+      },
+    ],
+  };
+}
+
+/** The real TUC Regular season from the league's latest Sync snapshot, each week scored as the Review page scores it. */
+async function realSeason(
+  databaseUrl: string,
+  league: League,
+  score: (request: ScoreRequest) => Promise<ScoreResult>,
+): Promise<SeasonWeek[]> {
+  const snapshot = await latestSnapshot(databaseUrl, league.id);
+  if (!snapshot) return [];
+  const { rows: games } = await poolFor(databaseUrl).query<SeasonWeek["games"][number] & { week: number }>(
+    `SELECT week, timeslot, json_build_array(home_team_id::text, away_team_id::text) AS teams,
+       CASE WHEN is_default THEN NULL ELSE home_score - away_score END AS margin
+     FROM snapshot_games WHERE snapshot_id = $1 AND week <= $2 ORDER BY week`,
+    [snapshot.id, league.seasonLength - playoffWeeks],
+  );
+  const weeks = [...new Set(games.map((game) => game.week))];
+  return Promise.all(
+    weeks.map(async (week) => ({
+      score: (await tucWeek(databaseUrl, league, week, score))?.result?.score ?? null,
+      games: games.filter((game) => game.week === week),
+    })),
+  );
 }

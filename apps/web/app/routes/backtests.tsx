@@ -1,7 +1,7 @@
 import { Button, Callout, DataList, Flex, Heading, Table, Text, TextField } from "@radix-ui/themes";
 import { Form, Link, data, redirect, useActionData, useLoaderData } from "react-router";
 import { defaultKFactor } from "../backtest-fit";
-import { backtestFit, createBacktest, failBacktest, listBacktests, parseBacktestForm } from "../backtests.server";
+import { backtestFit, createBacktest, defaultSeeds, failBacktest, listBacktests, parseBacktestForm } from "../backtests.server";
 import { prepareDatabase } from "../db.server";
 import type { AppDeps } from "../deps.server";
 import { productionDeps } from "../deps.server";
@@ -30,7 +30,7 @@ export async function loader(args: Args, deps?: AppDeps) {
   };
 }
 
-/** Starts a Backtest of the Past league's Regular season in the background. */
+/** Starts a Backtest of the Past league's Regular season in the background, its Seeds in parallel. */
 export async function action(args: Args, deps?: AppDeps) {
   const resolved = deps ?? (await productionDeps());
   if (!(await readAuthenticated(args.request, resolved.sessionSecret))) return redirect("/login");
@@ -42,10 +42,11 @@ export async function action(args: Args, deps?: AppDeps) {
   if (!fit) return data({ error: notSynced }, { status: 400 });
   const settings = parseBacktestForm(await args.request.formData(), fit.kFactor);
   if ("error" in settings) return data(settings, { status: 400 });
-  const backtestId = (await createBacktest(resolved.databaseUrl, league, settings.kFactor))!;
+  const backtestId = (await createBacktest(resolved.databaseUrl, league, settings.kFactor, settings.seeds))!;
+  const seeds = Array.from({ length: settings.seeds }, (_, index) => index + 1);
   try {
     // Playoff weeks are skipped: their matchups come from brackets built by hand in TUC.
-    await resolved.startBacktest(backtestId, league.seasonLength - playoffWeeks);
+    await resolved.startBacktest(backtestId, seeds, league.seasonLength - playoffWeeks);
   } catch (error) {
     await failBacktest(resolved.databaseUrl, backtestId, "The backtest could not be started.");
     throw error;
@@ -80,8 +81,10 @@ export default function BacktestsPage() {
       ) : (
         <Panel title="New backtest" className="panel-spaced">
           <Text as="p" size="2" color="gray" mb="3">
-            Replays the regular season from week-1 ratings: the solver schedules each week from the backtest's own simulated
-            history, and results are drawn from Elo win probability with margins from the fitted model.
+            Replays the regular season from week-1 ratings, once per seed in parallel: the solver schedules each week from
+            the seed's own simulated history, and results are drawn from Elo win probability with margins from the fitted
+            model. Solves are single-threaded, so the same seeds and inputs repeat the same results unless a solve hits its time
+            limit.
           </Text>
           <DataList.Root mb="3" size="1">
             <DataList.Item>
@@ -100,6 +103,9 @@ export default function BacktestsPage() {
               <Field label="K-factor">
                 <TextField.Root name="kFactor" inputMode="decimal" defaultValue={fit.kFactor ?? defaultKFactor} />
               </Field>
+              <Field label="Seeds">
+                <TextField.Root name="seeds" inputMode="numeric" defaultValue={defaultSeeds} />
+              </Field>
               <Button type="submit">Start backtest</Button>
             </Flex>
           </Form>
@@ -114,35 +120,31 @@ export default function BacktestsPage() {
                 <Table.ColumnHeaderCell>Backtest</Table.ColumnHeaderCell>
                 <Table.ColumnHeaderCell>Status</Table.ColumnHeaderCell>
                 <Table.ColumnHeaderCell>K-factor</Table.ColumnHeaderCell>
-                <Table.ColumnHeaderCell>Seed</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell>Seeds</Table.ColumnHeaderCell>
                 <Table.ColumnHeaderCell>Weeks</Table.ColumnHeaderCell>
-                <Table.ColumnHeaderCell>Fairness</Table.ColumnHeaderCell>
               </Table.Row>
             </Table.Header>
             <Table.Body>
-              {backtests.map((backtest) => (
-                <Table.Row key={backtest.id}>
-                  <Table.RowHeaderCell>Backtest {backtest.id}</Table.RowHeaderCell>
-                  <Table.Cell>
-                    {statusText[backtest.status]}
-                    {backtest.error ? `: ${backtest.error}` : null}
-                  </Table.Cell>
-                  <Table.Cell>{backtest.kFactor}</Table.Cell>
-                  <Table.Cell>{backtest.seed}</Table.Cell>
-                  <Table.Cell>
-                    {Array.from({ length: backtest.weeks }, (_, index) => (
-                      <span key={index}>
-                        {index ? " " : ""}
-                        <Link to={`/leagues/${league.id}/backtests/${backtest.id}/weeks/${index + 1}`}>W{index + 1}</Link>
-                      </span>
-                    ))}
-                    {` (${backtest.weeks} of ${backtest.regularSeasonWeeks})`}
-                  </Table.Cell>
-                  <Table.Cell>
-                    <Link to={`/leagues/${league.id}/backtests/${backtest.id}/fairness`}>Fairness</Link>
-                  </Table.Cell>
-                </Table.Row>
-              ))}
+              {backtests.map((backtest) => {
+                const failed = backtest.seeds.filter((seed) => seed.status === "failed").length;
+                return (
+                  <Table.Row key={backtest.id}>
+                    <Table.RowHeaderCell>
+                      <Link to={`/leagues/${league.id}/backtests/${backtest.id}`}>Backtest {backtest.id}</Link>
+                    </Table.RowHeaderCell>
+                    <Table.Cell>
+                      {statusText[backtest.status]}
+                      {failed ? ` (${failed} of ${backtest.seeds.length} seeds failed)` : null}
+                    </Table.Cell>
+                    <Table.Cell>{backtest.kFactor}</Table.Cell>
+                    <Table.Cell>{backtest.seeds.length}</Table.Cell>
+                    <Table.Cell>
+                      {backtest.seeds.reduce((sum, seed) => sum + seed.weeks, 0)} of{" "}
+                      {backtest.seeds.length * backtest.regularSeasonWeeks}
+                    </Table.Cell>
+                  </Table.Row>
+                );
+              })}
             </Table.Body>
           </Table.Root>
         </Panel>

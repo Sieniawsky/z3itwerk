@@ -90,31 +90,41 @@ export default $config({
       environment: $dev ? { ENGINE: "subprocess" } : {},
     });
 
-    // A Backtest's Weeks run one at a time, in order: each solves, simulates and records the backtest's next Week.
-    // A Map rather than a loop, which SST's state builder cannot express.
+    // A Backtest's Seeds run in parallel; within a seed its Weeks run one at a time, in order, each solving, simulating
+    // and recording the seed's next Week. Maps rather than a loop, which SST's state builder cannot express.
     const start = sst.aws.StepFunctions.pass({
       name: "Start",
-      assign: { backtestId: "{% $states.input.backtestId %}" },
+      assign: { backtestId: "{% $states.input.backtestId %}", weeks: "{% $states.input.weeks %}" },
     });
+    const seed = sst.aws.StepFunctions.pass({ name: "Seed", assign: { seed: "{% $states.input %}" } });
     const weeks = sst.aws.StepFunctions.map({
       name: "Weeks",
-      items: "{% [1..$states.input.weeks] %}",
+      items: "{% [1..$weeks] %}",
       maxConcurrency: 1,
       processor: sst.aws.StepFunctions.lambdaInvoke({
         name: "Week",
         function: backtestWorker,
-        payload: { backtestId: "{% $backtestId %}" },
+        payload: { backtestId: "{% $backtestId %}", seed: "{% $seed %}" },
+        // The worker records each week itself; dropping Lambda's response keeps many seeds' outputs under the state size limit.
+        output: {},
       }),
     });
-    // A step that dies (a timeout, say) cannot record its own failure.
-    const recordFailure = sst.aws.StepFunctions.lambdaInvoke({
-      name: "RecordFailure",
-      function: backtestWorker,
-      payload: { backtestId: "{% $backtestId %}", error: "{% $states.input.Cause %}" },
+    // A step that dies (a timeout, say) cannot record its own failure. Caught within the seed, so the others go on.
+    weeks.catch(
+      sst.aws.StepFunctions.lambdaInvoke({
+        name: "RecordFailure",
+        function: backtestWorker,
+        payload: { backtestId: "{% $backtestId %}", seed: "{% $seed %}", error: "{% $states.input.Cause %}" },
+        output: {},
+      }),
+    );
+    const seeds = sst.aws.StepFunctions.map({
+      name: "Seeds",
+      items: "{% $states.input.seeds %}",
+      processor: seed.next(weeks),
     });
-    weeks.catch(recordFailure.next(sst.aws.StepFunctions.fail({ name: "Failed" })));
     const backtest = new sst.aws.StepFunctions("Backtest", {
-      definition: start.next(weeks).next(sst.aws.StepFunctions.succeed({ name: "Done" })),
+      definition: start.next(seeds).next(sst.aws.StepFunctions.succeed({ name: "Done" })),
     });
 
     const web = new sst.aws.React("Web", {

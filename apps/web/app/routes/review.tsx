@@ -10,9 +10,9 @@ import type { Diagnostics, Game } from "@z3itwerk/schema";
 import { createEdit, findRun, listWeekRuns, tucWeek, type Run, type RunSummary } from "../runs.server";
 import { readAuthenticated } from "../session.server";
 import { Field, Panel } from "../shell";
-import { softGoals } from "../soft-goals";
+import { softGoals, subScores } from "../soft-goals";
 
-type Args = { request: Request; params: { leagueId?: string; runId?: string; backtestId?: string; week?: string } };
+type Args = { request: Request; params: { leagueId?: string; runId?: string; backtestId?: string; seed?: string; week?: string } };
 
 export async function loader(args: Args, deps?: AppDeps) {
   const resolved = deps ?? (await productionDeps());
@@ -23,10 +23,11 @@ export async function loader(args: Args, deps?: AppDeps) {
   const backtestId = args.params.backtestId ?? null;
   if (backtestId) {
     // A Backtest week stands alone: no other Runs or TUC week compare with simulated history.
-    const run = await backtestWeek(resolved.databaseUrl, league.id, backtestId, args.params.week ?? "");
+    const seed = args.params.seed ?? "";
+    const run = await backtestWeek(resolved.databaseUrl, league.id, backtestId, seed, args.params.week ?? "");
     if (!run) throw data("Backtest week not found", { status: 404 });
     const score = run.result && "score" in run.result ? run.result.score : null;
-    return { league, run, backtestId, weekRuns: [{ ...run, score, brokenRules: null }], tucWeek: null };
+    return { league, run, backtestId, seed, weekRuns: [{ ...run, score, brokenRules: null }], tucWeek: null };
   }
   const run = await findRun(resolved.databaseUrl, league.id, args.params.runId ?? "");
   if (!run) throw data("Run not found", { status: 404 });
@@ -34,6 +35,7 @@ export async function loader(args: Args, deps?: AppDeps) {
     league,
     run,
     backtestId,
+    seed: null,
     weekRuns: await listWeekRuns(resolved.databaseUrl, league.id, run.targetWeek),
     tucWeek: await tucWeek(resolved.databaseUrl, league, run.targetWeek, resolved.score),
   };
@@ -90,15 +92,6 @@ const statusOf = (schedule: RunSummary & { brokenRules: string[] | null }) =>
 /** "Run 4" for a Run's own schedule, "Edit 7" for a hand edit. */
 const scheduleName = (schedule: RunSummary) => `${schedule.parentId ? "Edit" : "Run"} ${schedule.id}`;
 
-/** The Schedule score's sub-scores, in the order the score weighs them. */
-const subScores = [
-  ["lateBalance", "10pm + 11pm balance"],
-  ["timeslotBalance", "7, 8 and 9pm balance"],
-  ["ratingCloseness", "Rating closeness"],
-  ["rematches", "Rematches"],
-  ["fieldBalance", "Field balance"],
-] as const;
-
 function Explanation({ diagnostics }: { diagnostics: Diagnostics }) {
   return (
     <ul className="explanation">
@@ -134,7 +127,7 @@ function DiagnosticsTable({ diagnostics, caption = "Diagnostics" }: { diagnostic
 }
 
 export default function ReviewPage() {
-  const { league, run, backtestId, weekRuns, tucWeek } = useLoaderData<typeof loader>();
+  const { league, run, backtestId, seed, weekRuns, tucWeek } = useLoaderData<typeof loader>();
   const matched = weekRuns.find((other) => other.id === tucWeek?.matchedRunId);
   const actionData = useActionData<typeof action>();
   usePollWhile(run.status === "running");
@@ -160,7 +153,7 @@ export default function ReviewPage() {
           {statusOf({ ...run, brokenRules })}
         </span>
         {backtestId ? (
-          <Link to={`/leagues/${league.id}/backtests`}>← Backtest {backtestId}</Link>
+          <Link to={`/leagues/${league.id}/backtests/${backtestId}`}>← Backtest {backtestId}, seed {seed}</Link>
         ) : (
           <Link to={`/leagues/${league.id}/generate`}>← Generate</Link>
         )}
@@ -187,7 +180,7 @@ export default function ReviewPage() {
             ["Seed", `${problem.settings.seed}${problem.settings.singleThread ? ", single thread" : ""}`],
             [
               "Built from",
-              `${backtestId ? `Backtest ${backtestId}'s simulated history, from ` : ""}Sync snapshot ${run.snapshotId}, schema version ${run.schemaVersion}`,
+              `${backtestId ? `Backtest ${backtestId}, seed ${seed}: simulated history, from ` : ""}Sync snapshot ${run.snapshotId}, schema version ${run.schemaVersion}`,
             ],
           ] as const
         ).map(([label, value]) => (
@@ -335,7 +328,7 @@ export default function ReviewPage() {
                 <Table.RowHeaderCell>
                   {other.id === run.id ? (
                     backtestId ? (
-                      `Backtest ${backtestId}`
+                      `Backtest ${backtestId}, seed ${seed}`
                     ) : (
                       `This ${other.parentId ? "edit" : "run"} (${other.id}${other.parentId ? ` of ${other.parentId}` : ""})`
                     )
