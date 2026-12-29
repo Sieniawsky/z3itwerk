@@ -2,9 +2,11 @@ import type { SyncedGame, SyncedLeague } from "@z3itwerk/scraper";
 import { LoginRequired } from "@z3itwerk/scraper";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { prepareDatabase } from "../app/db.server";
-import { addLeague, markPast } from "../app/leagues.server";
-import { type Email, checkLeagues, pipelineStatus, rerunPipeline } from "../app/pipeline.server";
+import { addLeague, findLeague, markPast } from "../app/leagues.server";
+import type { SolveProblem, SolveResult } from "@z3itwerk/schema";
+import { type Email, checkLeagues, notifyBatches, pipelineStatus, rerunPipeline } from "../app/pipeline.server";
 import { poolFor } from "../app/pool.server";
+import { createRun, executeRun, findRun, latestSnapshot, selectSchedule } from "../app/runs.server";
 import { beginSync, runSync } from "../app/sync.server";
 
 const databaseUrl = "postgres://postgres:password@127.0.0.1:5432/z3itwerk";
@@ -45,6 +47,7 @@ async function manualSync(league: SyncedLeague) {
 }
 let emails: Email[] = [];
 let fetched = 0;
+let started: string[] = [];
 
 /** Runs one scheduled check at a Toronto time, with TUC answering `league` (or throwing it). */
 async function check(at: string, league: SyncedLeague | Error, only?: string) {
@@ -54,6 +57,7 @@ async function check(at: string, league: SyncedLeague | Error, only?: string) {
       appUrl,
       now: new Date(at),
       sendEmail: async (email) => void emails.push(email),
+      startRun: async (runId) => void started.push(runId),
       fetchLeague: async () => {
         fetched += 1;
         if (league instanceof Error) throw league;
@@ -72,6 +76,7 @@ beforeEach(async () => {
   await poolFor(databaseUrl).query("TRUNCATE leagues CASCADE");
   emails = [];
   fetched = 0;
+  started = [];
   leagueId = (await addLeague(databaseUrl, {
     tucUrl: leagueUrl,
     teamCount: 30,
@@ -247,6 +252,7 @@ describe("sending email", () => {
       sendEmail: async () => {
         throw new Error("SES is unavailable");
       },
+      startRun: async () => undefined,
     });
     expect(await pipelineStatus(databaseUrl, leagueId)).toMatchObject({ week: 1, status: "watching" });
 
@@ -274,5 +280,171 @@ describe("re-running a stopped pipeline", () => {
     await check("2026-11-24T06:00:00-05:00", tucLeague(1));
 
     expect(await rerunPipeline(databaseUrl, leagueId)).toBe(false);
+  });
+});
+
+describe("run batches", () => {
+  it("launches one batch for the next week once a week is finalized: the defaults, a tighter and a wider window, and other seeds", async () => {
+    await manualSync(tucLeague(0, undefined, 1));
+    await check("2026-11-24T06:00:00-05:00", tucLeague(1, undefined, 1));
+    await check("2026-11-24T09:00:00-05:00", tucLeague(1, undefined, 1));
+
+    const runs = await Promise.all(started.map((runId) => findRun(databaseUrl, leagueId, runId)));
+    expect(runs.map((run) => [run!.status, run!.targetWeek, run!.problem.ratingWindow, run!.problem.settings.seed])).toEqual([
+      ["running", 2, 150, 1],
+      ["running", 2, 120, 1],
+      ["running", 2, 180, 1],
+      ["running", 2, 150, 2],
+      ["running", 2, 150, 3],
+    ]);
+    expect(runs[0]!.problem.history).toHaveLength(15);
+  });
+
+  it("launches none when the target week already exists in TUC", async () => {
+    await check("2026-11-24T06:00:00-05:00", tucLeague(1));
+
+    expect(await pipelineStatus(databaseUrl, leagueId)).toMatchObject({ week: 1, status: "finalized" });
+    expect(started).toEqual([]);
+  });
+});
+
+/** A schedule pairing teams in order across the slots, with the given Schedule score. */
+function scheduled(problem: SolveProblem, score: number): SolveResult {
+  const slots = problem.timeslots.flatMap((timeslot) => problem.fields.map((field) => ({ field, timeslot })));
+  const games = slots.map((slot, index) => ({
+    ...slot,
+    teams: [problem.teams[2 * index]!.name, problem.teams[2 * index + 1]!.name] as [string, string],
+  }));
+  return {
+    schemaVersion: "3",
+    games: games as [(typeof games)[number], ...typeof games],
+    objective: {
+      value: 0,
+      terms: { lateBalance: 0, timeslotBalance: 0, ratingDifference: 0, rematches: 0, consecutiveLateOrEarly: 0, fieldBalance: 0, manualConstraints: 0 },
+    },
+    score: { value: score, subScores: { lateBalance: 100, timeslotBalance: 100, ratingCloseness: 100, rematches: 100, fieldBalance: 100 } },
+    diagnostics: { ratingGaps: { mean: 0, max: 0, min: 0 }, timeslotCounts: [], rematches: 0, expectedBlowouts: 0, explanation: [] },
+  };
+}
+
+/** Finalizes week 1 with week 2 not yet in TUC, which launches week 2's batch. */
+async function launchBatch() {
+  await manualSync(tucLeague(0, undefined, 1));
+  await check("2026-11-24T06:00:00-05:00", tucLeague(1, undefined, 1));
+  expect(started).toHaveLength(5);
+}
+
+/** Finishes the batch's runs in order: a number is a schedule with that score, a list an infeasibility report's rules. */
+async function finish(outcomes: Array<number | string[] | Error>) {
+  for (const [index, outcome] of outcomes.entries()) {
+    await executeRun(databaseUrl, started[index]!, async (problem) => {
+      if (outcome instanceof Error) throw outcome;
+      return typeof outcome === "number" ? scheduled(problem, outcome) : { schemaVersion: "3", rules: outcome as [string, ...string[]] };
+    });
+  }
+}
+
+async function notify() {
+  await notifyBatches({
+    databaseUrl,
+    appUrl,
+    sendEmail: async (email) => void emails.push(email),
+    startRun: async () => undefined,
+    fetchLeague: async () => {
+      throw new Error("not expected");
+    },
+  });
+}
+
+describe("the batch email", () => {
+  it("waits for every run, then emails the best score, the spread and a link to review it, once", async () => {
+    await launchBatch();
+    await finish([70, 82.5, 64, ["11pm balance", "Rating window of 120"]]);
+    await notify();
+    expect(emails).toEqual([]);
+
+    await finish([70, 82.5, 64, ["11pm balance", "Rating window of 120"], 75]);
+    await notify();
+    await notify();
+
+    expect(emails).toHaveLength(1);
+    expect(emails[0]!.subject).toBe("2026 Fall Indoor Monday West: week 2 schedules ready");
+    expect(emails[0]!.text).toBe(
+      `The best schedule score is 82.5, from run ${started[1]}:\n${appUrl}/leagues/${leagueId}/runs/${started[1]}\n\n` +
+        "Across the batch, scores range from 64 to 82.5 (4 schedules). 1 run found no schedule.\n",
+    );
+  });
+
+  it("flags a best score below the league's threshold", async () => {
+    await poolFor(databaseUrl).query("UPDATE leagues SET score_threshold = 85 WHERE id = $1", [leagueId]);
+    await launchBatch();
+    await finish([70, 80, 64, 75, 75]);
+    await notify();
+
+    expect(emails[0]!.text).toContain("The best score is below the league's threshold of 85.");
+  });
+
+  it("sends the infeasibility reports when no run found a schedule", async () => {
+    await launchBatch();
+    await finish([["11pm balance"], ["11pm balance", "Rating window of 120"], ["11pm balance"], ["11pm balance"], new Error("Engine timed out")]);
+    await notify();
+
+    expect(emails).toHaveLength(1);
+    expect(emails[0]!.subject).toBe("2026 Fall Indoor Monday West: week 2 has no schedule");
+    expect(emails[0]!.text).toContain("No run in the batch found a valid schedule.");
+    expect(emails[0]!.text).toContain(`Run ${started[1]}: these rules conflict: 11pm balance; Rating window of 120\n`);
+    expect(emails[0]!.text).toContain(`Run ${started[4]}: failed: Engine timed out\n`);
+    expect(emails[0]!.text).toContain(`${appUrl}/leagues/${leagueId}/runs/${started[0]}`);
+  });
+
+  it("retries an email that could not be sent at the next scheduled check", async () => {
+    await launchBatch();
+    await finish([70, 80, 64, 75, 75]);
+    await notifyBatches({
+      databaseUrl,
+      appUrl,
+      sendEmail: async () => {
+        throw new Error("SES is unavailable");
+      },
+      startRun: async () => undefined,
+      fetchLeague: async () => tucLeague(1, undefined, 1),
+    });
+
+    await check("2026-11-24T09:00:00-05:00", tucLeague(1, undefined, 1));
+
+    expect(emails.map((email) => email.subject)).toEqual(["2026 Fall Indoor Monday West: week 2 schedules ready"]);
+  });
+});
+
+describe("a selected schedule", () => {
+  it("stops the email of its week's batch", async () => {
+    await launchBatch();
+    await finish([70]);
+    expect(await selectSchedule(databaseUrl, leagueId, started[0]!)).toBe(true);
+
+    await finish([70, 80, 64, 75, 75]);
+    await notify();
+
+    expect(emails).toEqual([]);
+  });
+
+  it("selected before its week's batch launches, launches none", async () => {
+    await manualSync(tucLeague(0, undefined, 1));
+    const league = (await findLeague(databaseUrl, leagueId))!;
+    const snapshot = (await latestSnapshot(databaseUrl, leagueId))!;
+    const runId = await createRun(databaseUrl, league, snapshot.id, {
+      targetWeek: 2,
+      ratingWindow: 150,
+      timeLimitSeconds: 60,
+      singleThread: false,
+      weights: league.weights,
+    });
+    await executeRun(databaseUrl, runId, async (problem) => scheduled(problem, 90));
+    await selectSchedule(databaseUrl, leagueId, runId);
+
+    await check("2026-11-24T06:00:00-05:00", tucLeague(1, undefined, 1));
+
+    expect(await pipelineStatus(databaseUrl, leagueId)).toMatchObject({ week: 1, status: "finalized" });
+    expect(started).toEqual([]);
   });
 });

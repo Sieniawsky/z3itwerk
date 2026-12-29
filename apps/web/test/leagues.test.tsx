@@ -1241,6 +1241,7 @@ describe("the automatic pipeline", () => {
         throw new Error("TUC answered 503");
       },
       sendEmail: async () => undefined,
+      startRun: async () => undefined,
     });
 
     const shown = await dashboardOf(leagueId);
@@ -1468,6 +1469,84 @@ describe("hand-editing a schedule", () => {
     renderReview(await runOf(leagueId, runId), leagueId, runId);
     expect(await screen.findByRole("table", { name: "Field by timeslot" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Swap games" })).not.toBeInTheDocument();
+  });
+});
+
+describe("the selected schedule", () => {
+  async function select(leagueId: string, runId: string) {
+    return editSchedule(
+      { request: form(`http://localhost/leagues/${leagueId}/runs/${runId}`, { intent: "select" }), params: { leagueId, runId } },
+      deps(),
+    );
+  }
+
+  async function solved(leagueId: string, fields: Record<string, string> = {}) {
+    const runId = await startedRun(leagueId, fields);
+    await executeRun(databaseUrl, runId, async (problem) => pairInOrder(problem));
+    return runId;
+  }
+
+  it("marks one schedule per league and week, shows it on the Review page, and can move it to another", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    const first = await solved(leagueId);
+    const second = await solved(leagueId);
+    renderReview(await runOf(leagueId, first), leagueId, first);
+    expect(await screen.findByRole("button", { name: "Mark as selected schedule" })).toBeInTheDocument();
+    cleanup();
+
+    expect(editedId(await select(leagueId, first), leagueId)).toBe(first);
+    expect((await runOf(leagueId, second)).selection).toEqual({ runId: first, locked: false });
+    expect(editedId(await select(leagueId, second), leagueId)).toBe(second);
+
+    const shown = await runOf(leagueId, second);
+    expect(shown.selection).toEqual({ runId: second, locked: false });
+    renderReview(shown, leagueId, second);
+    expect(await screen.findByText("The selected schedule for week 3.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Mark as selected schedule" })).not.toBeInTheDocument();
+    const rows = within(screen.getByRole("table", { name: "Runs for week 3" })).getAllByRole("row");
+    expect(rows.slice(1).map((row) => within(row).getAllByRole("cell")[0]!.textContent)).toEqual(["Schedule", "Schedule, selected"]);
+  });
+
+  it("refuses a run with no schedule", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    const failed = await startedRun(leagueId);
+    await executeRun(databaseUrl, failed, async () => {
+      throw new Error("No schedule found within 60 seconds.");
+    });
+
+    const refused = refusal(await select(leagueId, failed));
+    expect(refused.init?.status).toBe(409);
+    expect(refused.data).toEqual({ error: "Only a schedule can be selected." });
+    expect((await runOf(leagueId, failed)).selection).toEqual({ runId: null, locked: false });
+  });
+
+  it("can be changed until the week is finalized, and not after", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    const first = await solved(leagueId, { targetWeek: "2" });
+    const second = await solved(leagueId, { targetWeek: "2" });
+    await select(leagueId, first);
+    const played = tucLeague();
+    played.games = played.games.map((game) => ({ ...game, result: { homeScore: 15, awayScore: 12, isDefault: false, homeRatingPoints: 9 } }));
+    await checkLeagues({
+      databaseUrl,
+      appUrl: "https://scheduler.example",
+      now: new Date("2026-12-01T06:00:00-05:00"),
+      fetchLeague: async () => played,
+      sendEmail: async () => undefined,
+      startRun: async () => undefined,
+    });
+
+    const refused = refusal(await select(leagueId, second));
+    expect(refused.init?.status).toBe(409);
+    expect(refused.data).toEqual({ error: "Week 2 is finalized, so its selected schedule can no longer change." });
+    const shown = await runOf(leagueId, second);
+    expect(shown.selection).toEqual({ runId: first, locked: true });
+    renderReview(shown, leagueId, second);
+    expect(await screen.findByRole("table", { name: "Runs for week 2" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Mark as selected schedule" })).not.toBeInTheDocument();
   });
 });
 

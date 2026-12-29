@@ -74,7 +74,7 @@ function callEngine(payload: SolveProblem | ScoreRequest | SimulateRequest): Pro
   return process.env.ENGINE === "subprocess" ? callViaSubprocess(payload) : callViaLambda(payload);
 }
 
-async function invokeInBackground(functionName: string, payload: object): Promise<void> {
+export async function invokeInBackground(functionName: string, payload: object): Promise<void> {
   const { InvokeCommand, LambdaClient } = await import("@aws-sdk/client-lambda");
   // "Event" queues the invocation and returns at once; the worker updates its status record.
   await new LambdaClient({}).send(
