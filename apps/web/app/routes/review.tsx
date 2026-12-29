@@ -7,7 +7,16 @@ import { backtestWeek } from "../backtests.server";
 import { findLeague } from "../leagues.server";
 import { usePollWhile } from "../poll";
 import type { Diagnostics, Game } from "@z3itwerk/schema";
-import { createEdit, findRun, listWeekRuns, tucWeek, type Run, type RunSummary } from "../runs.server";
+import {
+  createEdit,
+  findRun,
+  listWeekRuns,
+  selectSchedule,
+  selection,
+  tucWeek,
+  type Run,
+  type RunSummary,
+} from "../runs.server";
 import { readAuthenticated } from "../session.server";
 import { Field, Panel } from "../shell";
 import { softGoals, subScores } from "../soft-goals";
@@ -27,7 +36,8 @@ export async function loader(args: Args, deps?: AppDeps) {
     const run = await backtestWeek(resolved.databaseUrl, league.id, backtestId, seed, args.params.week ?? "");
     if (!run) throw data("Backtest week not found", { status: 404 });
     const score = run.result && "score" in run.result ? run.result.score : null;
-    return { league, run, backtestId, seed, weekRuns: [{ ...run, score, brokenRules: null }], tucWeek: null };
+    const weekRuns = [{ ...run, score, brokenRules: null }];
+    return { league, run, backtestId, seed, weekRuns, tucWeek: null, selection: { runId: null, locked: true } };
   }
   const run = await findRun(resolved.databaseUrl, league.id, args.params.runId ?? "");
   if (!run) throw data("Run not found", { status: 404 });
@@ -38,10 +48,14 @@ export async function loader(args: Args, deps?: AppDeps) {
     seed: null,
     weekRuns: await listWeekRuns(resolved.databaseUrl, league.id, run.targetWeek),
     tucWeek: await tucWeek(resolved.databaseUrl, league, run.targetWeek, resolved.score),
+    selection: await selection(resolved.databaseUrl, league.id, run.targetWeek),
   };
 }
 
-/** Saves a swap of two games' slots, or of two teams' places, as a new schedule made from this one. */
+/**
+ * Marks this schedule as its week's Selected schedule, or saves a swap of two games' slots, or of two teams' places,
+ * as a new schedule made from this one.
+ */
 export async function action(args: Args, deps?: AppDeps) {
   const resolved = deps ?? (await productionDeps());
   if (!(await readAuthenticated(args.request, resolved.sessionSecret))) return redirect("/login");
@@ -51,8 +65,18 @@ export async function action(args: Args, deps?: AppDeps) {
   const run = await findRun(resolved.databaseUrl, league.id, args.params.runId ?? "");
   if (!run) throw data("Run not found", { status: 404 });
   if (league.past) return data({ error: "Past leagues are read-only." }, { status: 403 });
-  if (!editable(run)) return data({ error: "Only a schedule of schema version 3 or later can be edited." }, { status: 409 });
   const form = await args.request.formData();
+  if (form.get("intent") === "select") {
+    if (!run.result || !("games" in run.result)) {
+      return data({ error: "Only a schedule can be selected." }, { status: 409 });
+    }
+    if (!(await selectSchedule(resolved.databaseUrl, league.id, run.id))) {
+      const error = `Week ${run.targetWeek} is finalized, so its selected schedule can no longer change.`;
+      return data({ error }, { status: 409 });
+    }
+    return redirect(`/leagues/${league.id}/runs/${run.id}`);
+  }
+  if (!editable(run)) return data({ error: "Only a schedule of schema version 3 or later can be edited." }, { status: 409 });
   const games = run.result.games;
   let edited: typeof games;
   if (form.get("intent") === "swapGames") {
@@ -155,7 +179,7 @@ function ScheduleGrid({ problem, games, caption }: { problem: Run["problem"]; ga
 }
 
 export default function ReviewPage() {
-  const { league, run, backtestId, seed, weekRuns, tucWeek } = useLoaderData<typeof loader>();
+  const { league, run, backtestId, seed, weekRuns, tucWeek, selection } = useLoaderData<typeof loader>();
   const matched = weekRuns.find((other) => other.id === tucWeek?.matchedRunId);
   const actionData = useActionData<typeof action>();
   usePollWhile(run.status === "running");
@@ -218,6 +242,20 @@ export default function ReviewPage() {
           </DataList.Item>
         ))}
       </DataList.Root>
+      {games && !backtestId ? (
+        selection.runId === run.id ? (
+          <Text as="p" mb="4">{`The selected schedule for week ${run.targetWeek}.`}</Text>
+        ) : selection.locked ? (
+          <Text as="p" color="gray" mb="4">
+            {`Week ${run.targetWeek} is finalized, so its selected schedule can no longer change.`}
+          </Text>
+        ) : !league.past ? (
+          <Form method="post" className="panel-spaced">
+            <input type="hidden" name="intent" value="select" />
+            <Button type="submit">Mark as selected schedule</Button>
+          </Form>
+        ) : null
+      ) : null}
       {run.status === "running" ? (
         <Text as="p" role="status" className="blink" mb="4">
           Solving… this page refreshes itself.
@@ -367,7 +405,7 @@ export default function ReviewPage() {
                     </>
                   )}
                 </Table.RowHeaderCell>
-                <Table.Cell>{statusOf(other)}</Table.Cell>
+                <Table.Cell>{`${statusOf(other)}${other.id === selection.runId ? ", selected" : ""}`}</Table.Cell>
                 {other.score ? (
                   <>
                     <Table.Cell className="meter">{other.score.value}</Table.Cell>

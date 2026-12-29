@@ -22,6 +22,8 @@ export type RunSettings = {
   timeLimitSeconds: number;
   singleThread: boolean;
   weights: Weights;
+  /** The solver's seed; the fixed default unless a Run batch varies it. */
+  seed?: number;
 };
 
 export type RunSummary = {
@@ -115,12 +117,13 @@ export async function createRun(
   league: League,
   snapshotId: string,
   settings: RunSettings,
+  batchId: string | null = null,
 ): Promise<string> {
   const problem = await buildProblem(databaseUrl, league, snapshotId, settings);
   const { rows } = await poolFor(databaseUrl).query<{ id: string }>(
-    `INSERT INTO runs (league_id, snapshot_id, target_week, schema_version, problem, status)
-     VALUES ($1, $2, $3, $4, $5, 'running') RETURNING id::text`,
-    [league.id, snapshotId, settings.targetWeek, problem.schemaVersion, problem],
+    `INSERT INTO runs (league_id, snapshot_id, target_week, schema_version, problem, status, batch_id)
+     VALUES ($1, $2, $3, $4, $5, 'running', $6) RETURNING id::text`,
+    [league.id, snapshotId, settings.targetWeek, problem.schemaVersion, problem, batchId],
   );
   return rows[0]!.id;
 }
@@ -195,7 +198,7 @@ export async function buildProblem(
       ...(settings.targetWeek === league.seasonLength && { playoffPins: league.playoffPins }),
     }),
     weights: settings.weights,
-    settings: { timeLimitSeconds: settings.timeLimitSeconds, seed, singleThread: settings.singleThread },
+    settings: { timeLimitSeconds: settings.timeLimitSeconds, seed: settings.seed ?? seed, singleThread: settings.singleThread },
   });
 }
 
@@ -223,6 +226,15 @@ export async function executeRun(
   );
 }
 
+/** The Run batch a Run belongs to; null for one the scheduler started. */
+export async function batchOf(databaseUrl: string, runId: string): Promise<string | null> {
+  const { rows } = await poolFor(databaseUrl).query<{ batchId: string | null }>(
+    `SELECT batch_id::text AS "batchId" FROM runs WHERE id = $1`,
+    [runId],
+  );
+  return rows[0]?.batchId ?? null;
+}
+
 export async function failRun(databaseUrl: string, runId: string, error: string) {
   await poolFor(databaseUrl).query(
     "UPDATE runs SET status = 'failed', error = $2, finished_at = now() WHERE id = $1 AND status = 'running'",
@@ -237,7 +249,7 @@ const summaryColumns = `id::text, target_week AS "targetWeek", status, started_a
 export async function listRuns(databaseUrl: string, leagueId: string): Promise<RunSummary[]> {
   await failStaleRuns(databaseUrl, leagueId);
   const { rows } = await poolFor(databaseUrl).query<RunSummary>(
-    `SELECT ${summaryColumns} FROM runs WHERE league_id = $1 ORDER BY id DESC`,
+    `SELECT ${summaryColumns} FROM runs WHERE league_id = $1 ORDER BY runs.id DESC`,
     [leagueId],
   );
   return rows;
@@ -252,7 +264,7 @@ export type WeekRun = RunSummary & { score: ScheduleScore | null; brokenRules: s
 export async function listWeekRuns(databaseUrl: string, leagueId: string, targetWeek: number): Promise<WeekRun[]> {
   const { rows } = await poolFor(databaseUrl).query<WeekRun>(
     `SELECT ${summaryColumns}, result->'score' AS score, result->'brokenRules' AS "brokenRules"
-     FROM runs WHERE league_id = $1 AND target_week = $2 ORDER BY id`,
+     FROM runs WHERE league_id = $1 AND target_week = $2 ORDER BY runs.id`,
     [leagueId, targetWeek],
   );
   return rows;
@@ -270,12 +282,41 @@ export async function findRun(databaseUrl: string, leagueId: string, runId: stri
   return rows[0] ?? null;
 }
 
-async function failStaleRuns(databaseUrl: string, leagueId: string): Promise<void> {
+export async function failStaleRuns(databaseUrl: string, leagueId: string): Promise<void> {
   await poolFor(databaseUrl).query(
     `UPDATE runs SET status = 'failed', error = 'The run stopped without finishing.', finished_at = now()
      WHERE league_id = $1 AND status = 'running' AND started_at < now() - $2::interval`,
     [leagueId, staleAfter],
   );
+}
+
+/** The week's Selected schedule (null for none), and whether it is locked because the week is a Finalized week. */
+export type Selection = { runId: string | null; locked: boolean };
+
+export async function selection(databaseUrl: string, leagueId: string, week: number): Promise<Selection> {
+  const { rows } = await poolFor(databaseUrl).query<Selection>(
+    `SELECT (SELECT run_id::text FROM selected_schedules WHERE league_id = $1 AND week = $2) AS "runId",
+       EXISTS (SELECT 1 FROM pipelines WHERE league_id = $1 AND week >= $2 AND status = 'finalized') AS locked`,
+    [leagueId, week],
+  );
+  return rows[0]!;
+}
+
+/**
+ * Marks the Run's schedule as its week's Selected schedule, replacing any other, which closes the week's pipeline.
+ * False when the Run has no schedule or its week is finalized.
+ */
+export async function selectSchedule(databaseUrl: string, leagueId: string, runId: string): Promise<boolean> {
+  const { rowCount } = await poolFor(databaseUrl).query(
+    `INSERT INTO selected_schedules (league_id, week, run_id)
+     SELECT league_id, target_week, id FROM runs r
+     WHERE league_id = $1 AND id = $2 AND result ? 'games'
+       AND NOT EXISTS (SELECT 1 FROM pipelines p
+                       WHERE p.league_id = r.league_id AND p.week >= r.target_week AND p.status = 'finalized')
+     ON CONFLICT (league_id, week) DO UPDATE SET run_id = excluded.run_id, selected_at = now()`,
+    [leagueId, runId],
+  );
+  return rowCount === 1;
 }
 
 /** Records hand-edited games as a new schedule, linked to its parent and scored by the engine; the parent is never changed. */
@@ -331,7 +372,7 @@ export async function tucWeek(
   if (!games.length) return null;
   const { rows: schedules } = await pool.query<{ id: string; games: Game[] }>(
     `SELECT id::text, result->'games' AS games FROM runs
-     WHERE league_id = $1 AND target_week = $2 AND result ? 'games' ORDER BY id`,
+     WHERE league_id = $1 AND target_week = $2 AND result ? 'games' ORDER BY runs.id`,
     [league.id, week],
   );
   const key = (list: Game[]) =>

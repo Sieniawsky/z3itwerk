@@ -22,6 +22,8 @@ export type League = LeagueConfig & {
   weights: Weights;
   /** Placement games of the final Playoff week fixed to a Field and Timeslot, in placement order. */
   playoffPins: PlayoffPin[];
+  /** The Schedule score below which a Run batch's best is flagged in its email; null for none. */
+  scoreThreshold: number | null;
   /** From the latest Sync snapshot; null before the first. */
   name: string | null;
 };
@@ -67,6 +69,7 @@ export function parseLeagueForm(form: FormData): LeagueConfig | { error: string 
 const columns = `id::text, tuc_url AS "tucUrl", team_count AS "teamCount", field_count AS "fieldCount",
   timeslots, season_length AS "seasonLength", blowout_threshold AS "blowoutThreshold",
   rating_window AS "ratingWindow", past, weights, playoff_pins AS "playoffPins",
+  score_threshold AS "scoreThreshold",
   (SELECT league_name FROM sync_snapshots s WHERE s.league_id = leagues.id ORDER BY s.id DESC LIMIT 1) AS name`;
 
 /** Stores a league, or returns null when one with the same TUC URL exists. */
@@ -91,7 +94,7 @@ export async function addLeague(databaseUrl: string, config: LeagueConfig): Prom
 }
 
 export async function listLeagues(databaseUrl: string): Promise<League[]> {
-  const { rows } = await poolFor(databaseUrl).query<League>(`SELECT ${columns} FROM leagues ORDER BY id`);
+  const { rows } = await poolFor(databaseUrl).query<League>(`SELECT ${columns} FROM leagues ORDER BY leagues.id`);
   return rows;
 }
 

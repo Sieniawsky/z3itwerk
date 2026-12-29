@@ -1,5 +1,15 @@
 import { type SyncedLeague, isFinalized } from "@z3itwerk/scraper";
+import { type League, findLeague } from "./leagues.server";
 import { poolFor } from "./pool.server";
+import {
+  createRun,
+  defaultTimeLimitSeconds,
+  failStaleRuns,
+  latestSnapshot,
+  playoffWeeks,
+  type RunSettings,
+  type RunStatus,
+} from "./runs.server";
 import { beginSync, latestSync, runSync } from "./sync.server";
 
 export type Email = { subject: string; text: string };
@@ -13,6 +23,8 @@ export type PipelineDeps = {
   fetchLeague: (leagueUrl: string) => Promise<SyncedLeague>;
   /** Emails the scheduler. */
   sendEmail: (email: Email) => Promise<void>;
+  /** Starts a running Run in the background; it must not wait for the Run to finish. */
+  startRun: (runId: string) => Promise<void>;
   /** The web app's URL, linked from each email. */
   appUrl: string;
   now?: Date;
@@ -55,6 +67,8 @@ export async function checkLeagues(deps: PipelineDeps, leagueId?: string): Promi
       await stop(deps, league, league.week, `The check crashed: ${(error as Error).message}`).catch(console.error);
     }
   }
+  // Catches batches whose email failed, or whose run worker died before asking for it.
+  if (!leagueId) await notifyBatches(deps);
 }
 
 async function checkLeague(deps: PipelineDeps, league: Due, today: string): Promise<void> {
@@ -98,6 +112,8 @@ async function checkLeague(deps: PipelineDeps, league: Due, today: string): Prom
   const mismatch = tucMismatch(synced, league.teamCount, week);
   if (mismatch) return stop(deps, league, week, `TUC's data doesn't match what is expected: ${mismatch}.`);
   if (isFinalized(synced.games, week)) {
+    // Before finalizing, so a launch that crashes stops the Week with an email instead of passing silently.
+    if (!synced.games.some((game) => game.week === week + 1)) await launchBatch(deps, league.id, week + 1);
     await pool.query(
       "UPDATE pipelines SET status = 'finalized', updated_at = now() WHERE league_id = $1 AND week = $2 AND status = 'watching'",
       [league.id, week],
@@ -110,6 +126,123 @@ async function checkLeague(deps: PipelineDeps, league: Due, today: string): Prom
     const games = missing === 1 ? "1 game" : `${missing} games`;
     return stop(deps, league, week, `${games} in week ${week} ${missing === 1 ? "is" : "are"} still not entered, 48 hours after game night.`);
   }
+}
+
+/**
+ * Launches the Run batch for a Regular season Target week: the league's saved defaults, a tighter and a wider Rating
+ * window, and two other seeds. None when the week already has a batch or a Selected schedule.
+ */
+async function launchBatch(deps: PipelineDeps, leagueId: string, week: number): Promise<void> {
+  const league = (await findLeague(deps.databaseUrl, leagueId))!;
+  if (week > league.seasonLength - playoffWeeks) return; // Playoff weeks get a Playoff run instead (#26).
+  const { rows } = await poolFor(deps.databaseUrl).query<{ id: string }>(
+    `INSERT INTO run_batches (league_id, target_week)
+     SELECT $1, $2 WHERE NOT EXISTS (SELECT 1 FROM selected_schedules WHERE league_id = $1 AND week = $2)
+     ON CONFLICT DO NOTHING RETURNING id::text`,
+    [league.id, week],
+  );
+  if (!rows[0]) return;
+  const snapshot = (await latestSnapshot(deps.databaseUrl, league.id))!;
+  const defaults: RunSettings = {
+    targetWeek: week,
+    ratingWindow: league.ratingWindow,
+    timeLimitSeconds: defaultTimeLimitSeconds,
+    singleThread: false,
+    weights: league.weights,
+  };
+  const variations: Partial<RunSettings>[] = [
+    {},
+    { ratingWindow: Math.round(league.ratingWindow * 0.8) },
+    { ratingWindow: Math.round(league.ratingWindow * 1.2) },
+    { seed: 2 },
+    { seed: 3 },
+  ];
+  // Every Run is recorded before any starts, so the batch never looks finished while some are still to be added.
+  const runIds: string[] = [];
+  try {
+    for (const variation of variations) {
+      runIds.push(await createRun(deps.databaseUrl, league, snapshot.id, { ...defaults, ...variation }, rows[0].id));
+    }
+  } catch (error) {
+    // Removes the partial batch with its Runs, so the re-run of the stopped week launches it whole.
+    await poolFor(deps.databaseUrl).query("DELETE FROM run_batches WHERE id = $1", [rows[0].id]);
+    throw error;
+  }
+  for (const runId of runIds) await deps.startRun(runId);
+}
+
+/**
+ * Emails the scheduler about each finished Run batch (or only the given one) not yet emailed, once: the best Schedule
+ * score, the spread and the threshold flag, or the Infeasibility reports when no Run found a Schedule. A Week with a
+ * Selected schedule gets no email. Each email commits only once sent, so one that fails is retried at the next call.
+ */
+export async function notifyBatches(deps: PipelineDeps, batchId?: string): Promise<void> {
+  const pool = poolFor(deps.databaseUrl);
+  const { rows: batches } = await pool.query<{ id: string; leagueId: string; week: number }>(
+    `SELECT id::text, league_id::text AS "leagueId", target_week AS week FROM run_batches b
+     WHERE emailed_at IS NULL AND ($1::bigint IS NULL OR id = $1)
+       AND NOT EXISTS (SELECT 1 FROM selected_schedules WHERE league_id = b.league_id AND week = b.target_week)
+     ORDER BY b.id`,
+    [batchId ?? null],
+  );
+  for (const batch of batches) {
+    const client = await pool.connect();
+    try {
+      await failStaleRuns(deps.databaseUrl, batch.leagueId);
+      await client.query("BEGIN");
+      // Locks the batch, so two finishing runs can't both email it.
+      const claimed = await client.query(
+        `UPDATE run_batches b SET emailed_at = now() WHERE id = $1 AND emailed_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM runs WHERE batch_id = b.id AND status = 'running')
+           AND NOT EXISTS (SELECT 1 FROM selected_schedules WHERE league_id = b.league_id AND week = b.target_week)`,
+        [batch.id],
+      );
+      if (claimed.rowCount === 1) {
+        const league = (await findLeague(deps.databaseUrl, batch.leagueId))!;
+        const { rows: runs } = await client.query<BatchRun>(
+          `SELECT id::text, status, (result->'score'->>'value')::float AS score, result->'rules' AS rules, error
+           FROM runs WHERE batch_id = $1 ORDER BY runs.id`,
+          [batch.id],
+        );
+        await deps.sendEmail(batchEmail(deps.appUrl, league, batch.week, runs));
+      }
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      console.error(error);
+    } finally {
+      client.release();
+    }
+  }
+}
+
+type BatchRun = { id: string; status: RunStatus; score: number | null; rules: string[] | null; error: string | null };
+
+function batchEmail(appUrl: string, league: League, week: number, runs: BatchRun[]): Email {
+  const name = league.name ?? `League ${league.id}`;
+  const link = (runId: string) => `${appUrl}/leagues/${league.id}/runs/${runId}`;
+  const scored = runs.filter((run) => run.score !== null).sort((a, b) => b.score! - a.score!);
+  const best = scored[0];
+  if (!best) {
+    const reports = runs.map((run) =>
+      run.rules ? `Run ${run.id}: these rules conflict: ${run.rules.join("; ")}` : `Run ${run.id}: failed: ${run.error}`,
+    );
+    return {
+      subject: `${name}: week ${week} has no schedule`,
+      text: `No run in the batch found a valid schedule.\n\n${reports.join("\n")}\n\nReview them from:\n${link(runs[0]!.id)}\n`,
+    };
+  }
+  const worst = scored.at(-1)!;
+  const none = runs.length - scored.length;
+  const lines = [
+    `The best schedule score is ${best.score}, from run ${best.id}:\n${link(best.id)}\n`,
+    `Across the batch, scores range from ${worst.score} to ${best.score} (${scored.length} schedule${scored.length === 1 ? "" : "s"}).` +
+      (none ? ` ${none} run${none === 1 ? "" : "s"} found no schedule.` : ""),
+  ];
+  if (league.scoreThreshold !== null && best.score! < league.scoreThreshold) {
+    lines.push(`The best score is below the league's threshold of ${league.scoreThreshold}.`);
+  }
+  return { subject: `${name}: week ${week} schedules ready`, text: `${lines.join("\n")}\n` };
 }
 
 /**

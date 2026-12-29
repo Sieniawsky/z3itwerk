@@ -173,7 +173,7 @@ export async function finishSync(databaseUrl: string, syncId: string, status: Sy
 export async function latestSync(databaseUrl: string, leagueId: string): Promise<SyncRecord | null> {
   const { rows } = await poolFor(databaseUrl).query<SyncRecord>(
     `SELECT id::text, status, error, started_at AS "startedAt", finished_at AS "finishedAt"
-     FROM syncs WHERE league_id = $1 ORDER BY id DESC LIMIT 1`,
+     FROM syncs WHERE league_id = $1 ORDER BY syncs.id DESC LIMIT 1`,
     [leagueId],
   );
   return rows[0] ?? null;

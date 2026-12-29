@@ -68,6 +68,14 @@ export default $config({
       environment: { TUC_CREDENTIALS_SECRET_ID: tucCredentials.name },
     });
 
+    // A fixed name, so the web app can invoke it for a re-run, and the run worker when a batch's Run finishes, while it
+    // links back to the web app's URL.
+    const pipelineWorkerName = `${$app.name}-${$app.stage}-PipelineWorker`;
+    const invokePipelineWorker = {
+      actions: ["lambda:InvokeFunction"],
+      resources: [`arn:aws:lambda:*:*:function:${pipelineWorkerName}`],
+    };
+
     const runWorker = new sst.aws.Function("RunWorker", {
       handler: "apps/web/app/run-worker.handler",
       runtime: "nodejs24.x",
@@ -76,7 +84,8 @@ export default $config({
       // Longer than the Engine's; runs still running after 15 minutes are marked failed.
       timeout: "13 minutes",
       retries: 0,
-      environment: $dev ? { ENGINE: "subprocess" } : {},
+      permissions: [invokePipelineWorker],
+      environment: { PIPELINE_WORKER_NAME: pipelineWorkerName, ...($dev ? { ENGINE: "subprocess" } : {}) },
     });
 
     const backtestWorker = new sst.aws.Function("BacktestWorker", {
@@ -133,8 +142,6 @@ export default $config({
     const alertSender = new sst.Secret("AlertSender");
     const alertRecipient = new sst.Secret("AlertRecipient");
     const alerts = new sst.aws.Email("Alerts", { sender: alertSender.value });
-    // A fixed name, so the web app can invoke it for a re-run while it links back to the web app's URL.
-    const pipelineWorkerName = `${$app.name}-${$app.stage}-PipelineWorker`;
 
     const web = new sst.aws.React("Web", {
       path: "apps/web",
@@ -148,7 +155,7 @@ export default $config({
           resources: [adminPasswordHash.arn, sessionSecret.arn],
         },
         { actions: ["states:StartExecution"], resources: [backtest.arn] },
-        { actions: ["lambda:InvokeFunction"], resources: [`arn:aws:lambda:*:*:function:${pipelineWorkerName}`] },
+        invokePipelineWorker,
       ],
       environment: {
         PIPELINE_WORKER_NAME: pipelineWorkerName,
@@ -164,8 +171,8 @@ export default $config({
       handler: "apps/web/app/pipeline-worker.handler",
       runtime: "nodejs24.x",
       vpc,
-      link: [database, alerts, alertRecipient],
-      // A Sync of up to 5 minutes for each Active league, one after another.
+      link: [database, alerts, alertRecipient, runWorker],
+      // A Sync of up to 5 minutes for each Active league, one after another, each launching at most one Run batch.
       timeout: "15 minutes",
       // A retry would log in to TUC again, and Drupal rate-limits failed logins.
       retries: 0,
