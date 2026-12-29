@@ -70,13 +70,13 @@ export default function BacktestsPage() {
         </Callout.Root>
       ) : null}
       {!league.past ? (
-        <Text as="p" color="gray">
-          {activeLeague}
-        </Text>
+        <Callout.Root color="gray" mb="4">
+          <Callout.Text>{activeLeague}</Callout.Text>
+        </Callout.Root>
       ) : !fit ? (
-        <Text as="p" color="gray">
-          {notSynced}
-        </Text>
+        <Callout.Root color="amber" mb="4">
+          <Callout.Text>{notSynced}</Callout.Text>
+        </Callout.Root>
       ) : (
         <Panel title="New backtest" className="panel-spaced">
           <Text as="p" size="2" color="gray" mb="3">
@@ -108,6 +108,7 @@ export default function BacktestsPage() {
       {backtests.length ? (
         <Panel title="Backtests" className="panel-spaced">
           <Table.Root size="1">
+            <caption>Backtests of this league</caption>
             <Table.Header>
               <Table.Row>
                 <Table.ColumnHeaderCell>Backtest</Table.ColumnHeaderCell>

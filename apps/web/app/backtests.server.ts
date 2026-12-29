@@ -99,7 +99,8 @@ export async function createBacktest(databaseUrl: string, league: League, kFacto
 
 /**
  * Runs the Backtest's next Week: solve on its simulated history, simulate the schedule's results, then record both.
- * Step Functions calls it until it reports done; any failure marks the backtest failed and is done.
+ * Step Functions calls it once per Regular season week, in order; any failure marks the backtest failed, after which
+ * further calls do nothing. Reports whether the backtest is done.
  */
 export async function executeBacktestWeek(
   databaseUrl: string,

@@ -36,7 +36,7 @@ Use Radix tokens (`--accent-*`, `--gray-*`, `--color-background`), not hex value
 ## Layout
 
 - **Shell** (`app/shell.tsx`): a 16rem sidebar with the logo, the league list (Active / Past), `+ Add league`, the display picker and **Log out**. Under 768px the sidebar collapses into a left drawer opened by `≡`.
-- **Top bar**: the league name, a `PAST` badge, and live `● SYNCING` / `● SOLVING` badges. The layout polls while either badge is lit. Tabs: Overview · Fairness · Generate (no Generate for a past league). A Run's Review page highlights Generate.
+- **Top bar**: the league name, a `PAST` badge, and live `● SYNCING` / `● SOLVING` badges. The layout polls while either badge is lit. Tabs: Overview · Fairness · Generate for an active league, Overview · Fairness · Backtest for a past one. A Run's Review page highlights Generate; a Backtest's week and fairness pages highlight Backtest.
 - **Pages**: a big VT323 `h1`, then `Panel`s in a grid (2 columns from `md`, Generate uses `3fr 2fr`).
 
 ## Patterns
