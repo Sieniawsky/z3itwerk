@@ -77,8 +77,12 @@ function LeagueTabs({ league }: { league: League }) {
   return (
     <TabNav.Root mt="2" aria-label="League pages">
       {tabs.map(([path, label]) => (
-        // A Run's Review page belongs under Generate.
-        <TabNav.Link key={path} asChild active={page === path || (page === "runs" && path === "generate")}>
+        // A Run's Review page belongs under Generate, a TUC week under Fairness.
+        <TabNav.Link
+          key={path}
+          asChild
+          active={page === path || (page === "runs" && path === "generate") || (page === "weeks" && path === "fairness")}
+        >
           <Link to={`/leagues/${league.id}${path ? `/${path}` : ""}`}>{label}</Link>
         </TabNav.Link>
       ))}

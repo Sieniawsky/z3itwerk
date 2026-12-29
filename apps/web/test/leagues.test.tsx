@@ -20,6 +20,7 @@ import { action as addLeague, loader as leagues } from "../app/routes/leagues";
 import LeagueLayout, { loader as layout } from "../app/routes/league-layout";
 import GeneratePage, { action as generate, loader as generatePage } from "../app/routes/generate";
 import ReviewPage, { action as editSchedule, loader as review } from "../app/routes/review";
+import WeekPage, { loader as weekLoader } from "../app/routes/week";
 import { executeRun } from "../app/runs.server";
 import { checkLeagues } from "../app/pipeline.server";
 
@@ -462,6 +463,34 @@ describe("default Soft goal weights", () => {
     expect((await dashboardOf(leagueId)).league.weights).toEqual(defaultWeights);
     renderDashboard(await dashboardOf(leagueId), leagueId);
     expect(await screen.findByRole("spinbutton", { name: "Rematches" })).toBeDisabled();
+  });
+});
+
+describe("league defaults", () => {
+  it("saves an edited default rating window and blowout threshold, which later runs start from", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    const runId = await startedRun(leagueId);
+
+    await editLeague(leagueId, "saveDefaults", { ratingWindow: "200", blowoutThreshold: "5" });
+
+    const league = (await dashboardOf(leagueId)).league;
+    expect(league).toMatchObject({ ratingWindow: 200, blowoutThreshold: 5 });
+    expect((await generatePageOf(leagueId)).league.ratingWindow).toBe(200);
+    expect((await runOf(leagueId, await startedRun(leagueId))).run.problem.ratingWindow).toBe(200);
+    expect((await runOf(leagueId, runId)).run.problem.ratingWindow).toBe(150);
+    expect(refusal(await editLeague(leagueId, "saveDefaults", { ratingWindow: "wide", blowoutThreshold: "5" })).data).toEqual({
+      error: "The rating window and blowout threshold must be whole numbers.",
+    });
+    renderDashboard(await dashboardOf(leagueId), leagueId);
+    expect(await screen.findByRole("spinbutton", { name: "Default rating window" })).toHaveValue(200);
+    expect(screen.getByRole("spinbutton", { name: "Blowout threshold (points)" })).toHaveValue(5);
+  });
+
+  it("keeps a past league's defaults read-only", async () => {
+    const leagueId = await newLeague({ past: "on" });
+    expect(refusal(await editLeague(leagueId, "saveDefaults", { ratingWindow: "200", blowoutThreshold: "5" })).init?.status).toBe(409);
+    expect((await dashboardOf(leagueId)).league).toMatchObject({ ratingWindow: 150, blowoutThreshold: 7 });
   });
 });
 
@@ -1670,6 +1699,47 @@ describe("TUC weeks", () => {
     expect(within(compared).getByRole("row", { name: /^TUC/ }).textContent).toBe(
       `TUC (matches Run ${matching})58100807010060`,
     );
+  });
+
+  it("names the selected schedule as the match when an older one has the same games", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    const matchTuc = (problem: SolveProblem) => ({ ...pairInOrder(problem), games: tucGames(problem) as Games });
+    const older = await solvedWeek2(leagueId, matchTuc);
+    const selected = await solvedWeek2(leagueId, matchTuc);
+    expect((await reviewWith(leagueId, selected, async () => scored())).tucWeek?.matchedRunId).toBe(older);
+
+    await editSchedule(
+      { request: form(`http://localhost/leagues/${leagueId}/runs/${selected}`, { intent: "select" }), params: { leagueId, runId: selected } },
+      deps(),
+    );
+    expect((await reviewWith(leagueId, older, async () => scored())).tucWeek?.matchedRunId).toBe(selected);
+  });
+
+  it("shows and scores any TUC week on its own page, with no run for it, even in a past league", async () => {
+    const leagueId = await newLeague({ past: "on" });
+    await syncWith(leagueId, tucLeague());
+    const weekOf = (week: string) =>
+      weekLoader({ request: get(`http://localhost/leagues/${leagueId}/weeks/${week}`), params: { leagueId, week } }, deps({ score: async () => scored(58) }));
+
+    const shown = await weekOf("1");
+    if (shown instanceof Response) throw new Error("expected the week page");
+    expect(shown.tucWeek).toMatchObject({ week: 1, matchedRunId: null, diverged: false, result: scored(58) });
+    expect(shown.tucWeek.games).toHaveLength(15);
+    expect(shown.weekRuns).toEqual([]);
+    await expect(weekOf("9")).rejects.toMatchObject({ init: { status: 404 } });
+
+    const Stub = createRoutesStub([{ path: "/leagues/:leagueId/weeks/:week", Component: WeekPage, loader: () => shown }]);
+    render(<Stub initialEntries={[`/leagues/${leagueId}/weeks/1`]} />);
+    const grid = await screen.findByRole("table", { name: "Field by timeslot" });
+    expect(within(grid).getByRole("row", { name: /^19:00/ }).textContent).toBe("19:00Team 1 vs Team 2Team 3 vs Team 4Team 5 vs Team 6");
+    expect(within(screen.getByRole("table", { name: "Schedule score" })).getAllByRole("row")[1]!.textContent).toBe("58100807010060");
+    expect(screen.getByText("Team 1 and Team 11 are 45 apart, the largest gap this week.")).toBeInTheDocument();
+    cleanup();
+
+    const fairness = await fairnessLoader({ request: get(`http://localhost/leagues/${leagueId}/fairness`), params: { leagueId } }, deps());
+    if (fairness instanceof Response) throw new Error("expected the fairness page");
+    expect(fairness.weeks).toEqual([1, 2]);
   });
 
   it("scores a cancelled game in its own week's slot, shows it cancelled, and leaves an earlier one out of history", async () => {

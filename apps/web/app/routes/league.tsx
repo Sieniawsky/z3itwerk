@@ -8,9 +8,11 @@ import {
   findLeague,
   leagueFields,
   markPast,
+  parseDefaultsForm,
   parsePinsForm,
   parseThresholdForm,
   saveDefaultWeights,
+  saveLeagueDefaults,
   savePlayoffPins,
   saveScoreThreshold,
 } from "../leagues.server";
@@ -20,7 +22,7 @@ import { usePollWhile } from "../poll";
 import { latestSnapshot } from "../runs.server";
 import { beginSync, finishSync, latestSync, snapshots, type SnapshotDiff } from "../sync.server";
 import { readAuthenticated } from "../session.server";
-import { Panel } from "../shell";
+import { Field, Panel } from "../shell";
 import { maxWeight, readWeights, softGoals, weightHint } from "../soft-goals";
 
 type Args = { request: Request; params: { leagueId?: string } };
@@ -60,12 +62,16 @@ export async function action(args: Args, deps?: AppDeps) {
     await resolved.startCheck(league.id);
     return { rerun: true };
   }
-  if (intent === "savePins" || intent === "saveWeights" || intent === "saveThreshold") {
+  if (intent === "savePins" || intent === "saveWeights" || intent === "saveThreshold" || intent === "saveDefaults") {
     if (league.past) return data({ error: "A past league is read-only." }, { status: 409 });
     if (intent === "saveThreshold") {
       const threshold = parseThresholdForm(form);
       if ("error" in threshold) return data(threshold, { status: 400 });
       await saveScoreThreshold(resolved.databaseUrl, league.id, threshold.scoreThreshold);
+    } else if (intent === "saveDefaults") {
+      const defaults = parseDefaultsForm(form);
+      if ("error" in defaults) return data(defaults, { status: 400 });
+      await saveLeagueDefaults(resolved.databaseUrl, league.id, defaults);
     } else if (intent === "savePins") {
       const fields = (await leagueFields(resolved.databaseUrl, league.id)).map((field) => field.name);
       const pins = parsePinsForm(form, league, fields);
@@ -159,8 +165,12 @@ export default function LeaguePage() {
                 ["Fields", fieldNames.length ? fieldNames.join(", ") : league.fieldCount],
                 ["Timeslots", league.timeslots.join(", ")],
                 ["Season length", `${league.seasonLength} weeks`],
-                ["Blowout threshold", `${league.blowoutThreshold} points`],
-                ["Default rating window", league.ratingWindow],
+                ...(league.past
+                  ? ([
+                      ["Blowout threshold", `${league.blowoutThreshold} points`],
+                      ["Default rating window", league.ratingWindow],
+                    ] as const)
+                  : []),
               ] as const
             ).map(([label, value]) => (
               <DataList.Item key={label}>
@@ -169,6 +179,28 @@ export default function LeaguePage() {
               </DataList.Item>
             ))}
           </DataList.Root>
+          {league.past ? null : (
+            <Form method="post">
+              <input type="hidden" name="intent" value="saveDefaults" />
+              {/* key: a save remounts the inputs with the stored values. */}
+              <Flex gap="3" align="end" mt="4" wrap="wrap" key={`${league.ratingWindow}-${league.blowoutThreshold}`}>
+                <Field label="Default rating window">
+                  <TextField.Root type="number" name="ratingWindow" min={1} step={1} required defaultValue={league.ratingWindow} />
+                </Field>
+                <Field label="Blowout threshold (points)">
+                  <TextField.Root
+                    type="number"
+                    name="blowoutThreshold"
+                    min={1}
+                    step={1}
+                    required
+                    defaultValue={league.blowoutThreshold}
+                  />
+                </Field>
+                <Button type="submit">Save defaults</Button>
+              </Flex>
+            </Form>
+          )}
           {league.past ? null : (
             <AlertDialog.Root>
               <AlertDialog.Trigger>

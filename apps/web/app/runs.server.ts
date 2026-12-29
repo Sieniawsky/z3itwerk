@@ -341,7 +341,9 @@ export async function createEdit(
 
 export type TucWeek = {
   week: number;
-  /** The first stored Schedule for the week with exactly TUC's games, if any. */
+  /** TUC's games in the week, by timeslot and field. */
+  games: Game[];
+  /** The stored Schedule for the week with exactly TUC's games, if any: the Selected schedule, else the oldest. */
   matchedRunId: string | null;
   /** Whether the week differs from every stored Schedule; false when none is stored yet. */
   diverged: boolean;
@@ -353,8 +355,9 @@ export type TucWeek = {
 };
 
 /**
- * The week as the league's latest Sync snapshot has it in TUC, compared with the week's stored Schedules, oldest
- * first; null when TUC has no games for it. A Schedule matches when every Game has the same Slot and Matchup.
+ * The week as the league's latest Sync snapshot has it in TUC, compared with the week's stored Schedules, the
+ * Selected schedule first and then oldest first; null when TUC has no games for it. A Schedule matches when every
+ * Game has the same Slot and Matchup.
  */
 export async function tucWeek(
   databaseUrl: string,
@@ -379,8 +382,10 @@ export async function tucWeek(
   const games = rows.map(plain);
   const cancelled = rows.filter((row) => row.cancelled).map(plain);
   const { rows: schedules } = await pool.query<{ id: string; games: Game[] }>(
+    // The Selected schedule first, so it is the one a match names when another has the same games.
     `SELECT id::text, result->'games' AS games FROM runs
-     WHERE league_id = $1 AND target_week = $2 AND result ? 'games' ORDER BY runs.id`,
+     WHERE league_id = $1 AND target_week = $2 AND result ? 'games'
+     ORDER BY id = (SELECT run_id FROM selected_schedules WHERE league_id = $1 AND week = $2) DESC NULLS LAST, runs.id`,
     [league.id, week],
   );
   const key = (list: Game[]) =>
@@ -414,5 +419,15 @@ export async function tucWeek(
       scoreError = (error as Error).message;
     }
   }
-  return { week, matchedRunId, diverged: schedules.length > 0 && !matchedRunId, cancelled, result, scoreError };
+  return { week, games, matchedRunId, diverged: schedules.length > 0 && !matchedRunId, cancelled, result, scoreError };
+}
+
+/** The weeks with games in the league's latest Sync snapshot, in order; none before the first Sync. */
+export async function tucWeeks(databaseUrl: string, leagueId: string): Promise<number[]> {
+  const { rows } = await poolFor(databaseUrl).query<{ week: number }>(
+    `SELECT DISTINCT week FROM snapshot_games
+     WHERE snapshot_id = (SELECT max(id) FROM sync_snapshots WHERE league_id = $1) ORDER BY week`,
+    [leagueId],
+  );
+  return rows.map((row) => row.week);
 }

@@ -157,6 +157,33 @@ export async function savePlayoffPins(databaseUrl: string, id: string, pins: Pla
   await poolFor(databaseUrl).query("UPDATE leagues SET playoff_pins = $2 WHERE id = $1", [id, JSON.stringify(pins)]);
 }
 
+/** Reads the league defaults form: the default rating window and the blowout threshold, both whole numbers. */
+export function parseDefaultsForm(form: FormData): { ratingWindow: number; blowoutThreshold: number } | { error: string } {
+  const whole = (name: string) => {
+    const value = String(form.get(name) ?? "").trim();
+    return /^\d+$/.test(value) && Number(value) > 0 ? Number(value) : null;
+  };
+  const ratingWindow = whole("ratingWindow");
+  const blowoutThreshold = whole("blowoutThreshold");
+  if (ratingWindow === null || blowoutThreshold === null) {
+    return { error: "The rating window and blowout threshold must be whole numbers." };
+  }
+  return { ratingWindow, blowoutThreshold };
+}
+
+/** Stored Runs keep their rating window, so this changes only what later Runs start from and how blowouts count. */
+export async function saveLeagueDefaults(
+  databaseUrl: string,
+  id: string,
+  defaults: { ratingWindow: number; blowoutThreshold: number },
+): Promise<void> {
+  await poolFor(databaseUrl).query("UPDATE leagues SET rating_window = $2, blowout_threshold = $3 WHERE id = $1", [
+    id,
+    defaults.ratingWindow,
+    defaults.blowoutThreshold,
+  ]);
+}
+
 /** Stored Runs keep the weights in their problems, so this changes only what later Runs start from. */
 export async function saveDefaultWeights(databaseUrl: string, id: string, weights: Weights): Promise<void> {
   await poolFor(databaseUrl).query("UPDATE leagues SET weights = $2 WHERE id = $1", [id, weights]);
