@@ -107,8 +107,7 @@ export async function sync(
     }
     const slot = cells.eq(1).find('a[href*="games/view?game="]');
     if (!slot.length || !dates.length) continue;
-    // An unpopulated playoff game names its teams in plain text ("A1 [1st seed]", "Winner of game A-1"), with no link,
-    // so it arrives once TUC fills in both teams.
+    // An unpopulated playoff game names its teams in plain text ("Winner of game A-1"), so it waits for both team links.
     const home = cells.eq(3).find('a[id^="teams_team_"]');
     const away = cells.eq(4).find('a[id^="teams_team_"]');
     if (!home.length || !away.length) continue;
