@@ -67,6 +67,12 @@ export function leagueIdFromUrl(leagueUrl: string): string | null {
   return id && /^\d+$/.test(id) ? id : null;
 }
 
+/** A Finalized week: the week has games, and every one has a score or a default (none shows "not entered"). */
+export function isFinalized(games: SyncedGame[], week: number): boolean {
+  const played = games.filter((game) => game.week === week);
+  return played.length > 0 && played.every((game) => game.result !== null);
+}
+
 type Get = (url: string) => Promise<string>;
 
 export async function sync(

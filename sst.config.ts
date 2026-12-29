@@ -127,6 +127,15 @@ export default $config({
       definition: start.next(seeds).next(sst.aws.StepFunctions.succeed({ name: "Done" })),
     });
 
+    // The Automatic pipeline's emails. Set both per stage, e.g. `sst secret set AlertSender scheduler@example.com --stage
+    // prod`. SES sends a verification email to an address sender; while the account is in the SES sandbox the
+    // recipient must be verified too.
+    const alertSender = new sst.Secret("AlertSender");
+    const alertRecipient = new sst.Secret("AlertRecipient");
+    const alerts = new sst.aws.Email("Alerts", { sender: alertSender.value });
+    // A fixed name, so the web app can invoke it for a re-run while it links back to the web app's URL.
+    const pipelineWorkerName = `${$app.name}-${$app.stage}-PipelineWorker`;
+
     const web = new sst.aws.React("Web", {
       path: "apps/web",
       // SST defaults to Node 20, which Lambda no longer supports; 24 matches .nvmrc and CI.
@@ -139,14 +148,33 @@ export default $config({
           resources: [adminPasswordHash.arn, sessionSecret.arn],
         },
         { actions: ["states:StartExecution"], resources: [backtest.arn] },
+        { actions: ["lambda:InvokeFunction"], resources: [`arn:aws:lambda:*:*:function:${pipelineWorkerName}`] },
       ],
       environment: {
+        PIPELINE_WORKER_NAME: pipelineWorkerName,
         BACKTEST_STATE_MACHINE_ARN: backtest.arn,
         ADMIN_PASSWORD_SECRET_ID: adminPasswordHash.name,
         SESSION_SECRET_ID: sessionSecret.name,
         ...($dev ? { ENGINE: "subprocess" } : {}),
       },
     });
+
+    const pipelineWorker = new sst.aws.Function("PipelineWorker", {
+      name: pipelineWorkerName,
+      handler: "apps/web/app/pipeline-worker.handler",
+      runtime: "nodejs24.x",
+      vpc,
+      link: [database, alerts, alertRecipient],
+      // A Sync of up to 5 minutes for each Active league, one after another.
+      timeout: "15 minutes",
+      // A retry would log in to TUC again, and Drupal rate-limits failed logins.
+      retries: 0,
+      permissions: [{ actions: ["secretsmanager:GetSecretValue"], resources: [tucCredentials.arn] }],
+      environment: { TUC_CREDENTIALS_SECRET_ID: tucCredentials.name, APP_URL: web.url },
+    });
+    // Each league's checks are keyed to its game night by the worker itself: it syncs only leagues whose Week just
+    // played is over and not yet finalized or stopped.
+    new sst.aws.Cron("PipelineSchedule", { schedule: "rate(3 hours)", function: pipelineWorker.arn });
 
     // Printed after each deploy and written to .sst/outputs.json.
     return { url: web.url };

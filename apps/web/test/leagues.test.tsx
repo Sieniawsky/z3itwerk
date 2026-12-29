@@ -21,6 +21,7 @@ import LeagueLayout, { loader as layout } from "../app/routes/league-layout";
 import GeneratePage, { action as generate, loader as generatePage } from "../app/routes/generate";
 import ReviewPage, { action as editSchedule, loader as review } from "../app/routes/review";
 import { executeRun } from "../app/runs.server";
+import { checkLeagues } from "../app/pipeline.server";
 
 const databaseUrl = "postgres://postgres:password@127.0.0.1:5432/z3itwerk";
 const sessionSecret = "test-session-secret-not-for-production";
@@ -38,6 +39,7 @@ function deps(overrides: Partial<AppDeps> = {}): AppDeps {
     startSync: async () => undefined,
     startRun: async () => undefined,
     startBacktest: async () => undefined,
+    startCheck: async () => undefined,
     score: async () => scored(),
     ...overrides,
   };
@@ -1150,6 +1152,50 @@ describe("manual constraints", () => {
       error: "Choose exactly one timeslot.",
     });
     expect((await generatePageOf(leagueId)).constraints).toEqual([]);
+  });
+});
+
+describe("the automatic pipeline", () => {
+  it("shows a stopped pipeline's reason on the overview, and re-runs it once", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    await checkLeagues({
+      databaseUrl,
+      appUrl: "https://scheduler.example",
+      now: new Date("2026-11-24T06:00:00-05:00"),
+      fetchLeague: async () => {
+        throw new Error("TUC answered 503");
+      },
+      sendEmail: async () => undefined,
+    });
+
+    const shown = await dashboardOf(leagueId);
+    expect(shown.pipeline).toMatchObject({ week: 1, status: "stopped", reason: "The sync failed: TUC answered 503" });
+    renderDashboard(shown, leagueId);
+    expect(await screen.findByText("Week 1: stopped. The sync failed: TUC answered 503")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Re-run" })).toBeInTheDocument();
+
+    const checked: string[] = [];
+    const rerun = (intent = "rerun") =>
+      startSync(
+        { request: form(`http://localhost/leagues/${leagueId}`, { intent }), params: { leagueId } },
+        deps({ startCheck: async (id) => void checked.push(id) }),
+      );
+    await rerun();
+    expect(checked).toEqual([leagueId]);
+    expect((await dashboardOf(leagueId)).pipeline).toMatchObject({ week: 1, status: "watching", reason: null });
+
+    const again = refusal(await rerun());
+    expect(again.init?.status).toBe(409);
+    expect(again.data).toEqual({ error: "Only a stopped pipeline can be re-run." });
+    expect(checked).toHaveLength(1);
+  });
+
+  it("says when no week has been watched yet", async () => {
+    const leagueId = await newLeague();
+    renderDashboard(await dashboardOf(leagueId), leagueId);
+    expect(await screen.findByText(/No played week watched yet/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Re-run" })).not.toBeInTheDocument();
   });
 });
 

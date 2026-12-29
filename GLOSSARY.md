@@ -108,6 +108,10 @@ _Avoid_: import, refresh, scrape
 **Sync snapshot**:
 The unchangeable record of everything one **Sync** captured.
 
+**Automatic pipeline**:
+The scheduled **Syncs** that watch each **Active league's** latest played **Week** until it is a **Finalized week**, stopping with one email to the scheduler on an issue or failure until it is re-run.
+_Avoid_: monitor, job
+
 **Diverged**:
 A **Week** in **TUC** that differs from every **Schedule** generated for it.
 

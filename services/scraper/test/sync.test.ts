@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { LoginRequired, UnknownLeague, sync } from "../src/index";
+import { LoginRequired, UnknownLeague, isFinalized, sync } from "../src/index";
 
 const fixtures = new URL("./fixtures/zuluru/", import.meta.url);
 
@@ -177,3 +177,31 @@ function completedLeague(): Pages {
     [`${tuc}/leagues/schedule?league=885`]: page("completed/league-schedule.html"),
   };
 }
+
+describe("finalized weeks", () => {
+  async function completed(schedule = page("completed/league-schedule.html")) {
+    const pages = withGamePages(
+      { ...completedLeague(), [`${tuc}/leagues/schedule?league=885`]: schedule },
+      "885",
+      () => page("completed/game-normal.html"),
+    );
+    return (await sync(`${tuc}/leagues/view?league=885`, credentials, fakeTuc(pages).fetch)).games;
+  }
+
+  it("finalizes a week whose every game has a score", async () => {
+    expect(isFinalized(await completed(), 1)).toBe(true);
+  });
+
+  it("does not finalize a week with a game whose score is not entered", async () => {
+    expect(isFinalized(await completed(), 11)).toBe(false);
+  });
+
+  it("counts a default as a result, once the week's other scores are entered", async () => {
+    const entered = page("completed/league-schedule.html").replaceAll("not entered", "5 - 3");
+    expect(isFinalized(await completed(entered), 11)).toBe(true);
+  });
+
+  it("does not finalize a week with no games", async () => {
+    expect(isFinalized(await completed(), 12)).toBe(false);
+  });
+});

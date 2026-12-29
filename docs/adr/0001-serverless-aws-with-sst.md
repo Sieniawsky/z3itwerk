@@ -4,10 +4,11 @@ The original PRD mentioned a "local database". We chose to host the whole system
 
 ## Worker Lambdas
 
-Long-running work runs in worker Lambdas that the web app invokes asynchronously, each with a status record the UI polls. Both are defined in `apps/web` and share its persistence code:
+Long-running work runs in worker Lambdas that the web app invokes asynchronously, each with a status record the UI polls. All are defined in `apps/web` and share its persistence code:
 
 - **SyncWorker** (`apps/web/app/sync-worker.ts`) runs `@z3itwerk/scraper` as a library and writes the **Sync snapshot** through `sync.server.ts`.
 - **RunWorker** (`apps/web/app/run-worker.ts`) calls the Engine Lambda and writes the **Run**'s result through `runs.server.ts`.
+- **PipelineWorker** (`apps/web/app/pipeline-worker.ts`) runs the **Automatic pipeline**'s checks every 3 hours from an EventBridge schedule, and when the web app re-runs a stopped pipeline. It Syncs through `sync.server.ts`, records each Week's state through `pipeline.server.ts`, and emails the scheduler through SES. The web app invokes it by a fixed function name rather than a link, because the worker links back to the web app's URL.
 
 We first planned a separate scraper Lambda in `services/scraper`. We kept the workers in the web app instead so that every database write stays in one place: the scraper stays a pure library (TUC pages in, a parsed league out) with no database access of its own, and the engine stays stateless behind the JSON Schema contract (ADR-0009). A future worker, such as backtest steps, should take the same shape.
 
