@@ -106,6 +106,7 @@ function describeDiff(diff: SnapshotDiff): string {
     diff.ratingsChanged && count(diff.ratingsChanged, "rating changed", "ratings changed"),
     diff.gamesAdded && count(diff.gamesAdded, "game added", "games added"),
     diff.gamesRemoved && count(diff.gamesRemoved, "game removed", "games removed"),
+    diff.gamesCancelled && count(diff.gamesCancelled, "game cancelled", "games cancelled"),
   ].filter(Boolean);
   return parts.length ? parts.join(", ") : "No changes";
 }
@@ -341,6 +342,7 @@ export default function LeaguePage() {
                 <Table.ColumnHeaderCell>Teams</Table.ColumnHeaderCell>
                 <Table.ColumnHeaderCell>Games</Table.ColumnHeaderCell>
                 <Table.ColumnHeaderCell>Played</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell>Cancelled</Table.ColumnHeaderCell>
                 <Table.ColumnHeaderCell>Changes since previous</Table.ColumnHeaderCell>
               </Table.Row>
             </Table.Header>
@@ -351,6 +353,7 @@ export default function LeaguePage() {
                   <Table.Cell>{snapshot.teamCount}</Table.Cell>
                   <Table.Cell>{snapshot.gameCount}</Table.Cell>
                   <Table.Cell>{snapshot.playedCount}</Table.Cell>
+                  <Table.Cell>{snapshot.cancelledCount}</Table.Cell>
                   <Table.Cell>{snapshot.diff ? describeDiff(snapshot.diff) : "First snapshot"}</Table.Cell>
                 </Table.Row>
               ))}

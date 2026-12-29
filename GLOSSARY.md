@@ -35,7 +35,7 @@ _Avoid_: round, matchday
 The **Week** a **Run** is scheduling.
 
 **Finalized week**:
-A played **Week** in which every **Game** has a score or a default in **TUC**.
+A played **Week** in which every **Game** has a score, a default or a cancellation in **TUC**. A **Week** whose **Games** are all cancelled is still a **Week**: it keeps its number and counts toward the **Season length**.
 
 **Regular season**:
 The **Weeks** of a **League** before its **Playoff weeks**, in which the scheduler chooses the **Matchups**.
@@ -74,6 +74,9 @@ The run of **Weeks** in which every **Team** receives one 11pm **Game** before a
 **Game**:
 Two **Teams** playing in one **Slot** in one **Week**, with a score once played.
 _Avoid_: match, fixture
+
+**Cancelled game**:
+A **Game** TUC marked cancelled. It is settled with no result and is not history for later weeks.
 
 **Matchup**:
 A pairing of two **Teams**, regardless of when or where they play.

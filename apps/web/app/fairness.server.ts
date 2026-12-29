@@ -37,7 +37,10 @@ type Game = {
   homeRatingPoints: number | null;
 };
 
-/** Fairness of the season so far, read from the league's latest Sync snapshot; null before its first sync. */
+/**
+ * Fairness of the season so far, read from the league's latest Sync snapshot, leaving out Cancelled games; null before
+ * its first sync.
+ */
 export async function fairness(
   databaseUrl: string,
   leagueId: string,
@@ -59,7 +62,7 @@ export async function fairness(
     `SELECT week, timeslot, field, home_team_id::text AS "homeTeamId", away_team_id::text AS "awayTeamId",
        home_score AS "homeScore", away_score AS "awayScore", is_default AS "isDefault",
        home_rating_points AS "homeRatingPoints"
-     FROM snapshot_games WHERE snapshot_id = $1 ORDER BY week, timeslot, field`,
+     FROM snapshot_games WHERE snapshot_id = $1 AND NOT cancelled ORDER BY week, timeslot, field`,
     [snapshot.id],
   );
 

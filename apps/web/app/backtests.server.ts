@@ -324,7 +324,10 @@ export async function backtestReport(
   };
 }
 
-/** The real TUC Regular season from the league's latest Sync snapshot, each week scored as the Review page scores it. */
+/**
+ * The real TUC Regular season from the league's latest Sync snapshot, each week scored as the Review page scores it.
+ * Cancelled games are left out of its games, but a week lost to them is still scored.
+ */
 async function realSeason(
   databaseUrl: string,
   league: League,
@@ -332,9 +335,9 @@ async function realSeason(
 ): Promise<SeasonWeek[]> {
   const snapshot = await latestSnapshot(databaseUrl, league.id);
   if (!snapshot) return [];
-  const { rows: games } = await poolFor(databaseUrl).query<SeasonWeek["games"][number] & { week: number }>(
+  const { rows: games } = await poolFor(databaseUrl).query<SeasonWeek["games"][number] & { week: number; cancelled: boolean }>(
     `SELECT week, timeslot, json_build_array(home_team_id::text, away_team_id::text) AS teams,
-       CASE WHEN is_default THEN NULL ELSE home_score - away_score END AS margin
+       CASE WHEN is_default THEN NULL ELSE home_score - away_score END AS margin, cancelled
      FROM snapshot_games WHERE snapshot_id = $1 AND week <= $2 ORDER BY week`,
     [snapshot.id, league.seasonLength - playoffWeeks],
   );
@@ -342,7 +345,7 @@ async function realSeason(
   return Promise.all(
     weeks.map(async (week) => ({
       score: (await tucWeek(databaseUrl, league, week, score))?.result?.score ?? null,
-      games: games.filter((game) => game.week === week),
+      games: games.filter((game) => game.week === week && !game.cancelled),
     })),
   );
 }

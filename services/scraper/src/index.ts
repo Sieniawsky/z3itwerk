@@ -29,8 +29,10 @@ export type SyncedGame = {
   awayTeamId: number;
   /** A playoff game's bracket position (e.g. "A-1") or, in the final Playoff week, its placement ("1st"); null in the Regular season. */
   label: string | null;
-  /** Null for a game whose score is not entered yet. */
+  /** Null for a game whose score is not entered yet, or that is cancelled. */
   result: SyncedResult | null;
+  /** A Cancelled game: TUC marked it cancelled, so it is settled with no result. */
+  cancelled: boolean;
 };
 
 export type SyncedLeague = {
@@ -69,10 +71,10 @@ export function leagueIdFromUrl(leagueUrl: string): string | null {
   return id && /^\d+$/.test(id) ? id : null;
 }
 
-/** A Finalized week: the week has games, and every one has a score or a default (none shows "not entered"). */
+/** A Finalized week: the week has games, and every one has a score, a default or a cancellation (none shows "not entered"). */
 export function isFinalized(games: SyncedGame[], week: number): boolean {
   const played = games.filter((game) => game.week === week);
-  return played.length > 0 && played.every((game) => game.result !== null);
+  return played.length > 0 && played.every((game) => game.result !== null || game.cancelled);
 }
 
 type Get = (url: string) => Promise<string>;
@@ -116,6 +118,9 @@ export async function sync(
     const field = cells.eq(2).text().trim();
     const fieldId = Number(cells.eq(2).find('a[id^="fields_field_"]').attr("id")?.replace("fields_field_", ""));
     if (fieldId) fields.set(fieldId, field);
+    const score = cells.eq(5).text();
+    // A cancelled game has no game page result to fetch.
+    const cancelled = score.trim().startsWith("cancelled");
     games.push({
       tucId,
       week: dates.length,
@@ -125,7 +130,8 @@ export async function sync(
       homeTeamId,
       awayTeamId: teamId(away.attr("id")),
       label: cells.first().text().trim() || null,
-      result: await result(cells.eq(5).text(), () => ratingPoints(get, tucId, homeTeamId)),
+      result: cancelled ? null : await result(score, () => ratingPoints(get, tucId, homeTeamId)),
+      cancelled,
     });
   }
   const name = view(".leagues.view > h2").first().text().trim();

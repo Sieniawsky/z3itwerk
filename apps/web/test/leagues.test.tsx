@@ -188,6 +188,7 @@ function tucLeague(ratingShift = 0): SyncedLeague {
       label: null,
       // Week 2 is entered in TUC but not played yet.
       result: week === 1 ? { homeScore: 15, awayScore: 12, isDefault: false, homeRatingPoints: 9 } : null,
+      cancelled: false,
     })),
   );
   return {
@@ -199,6 +200,14 @@ function tucLeague(ratingShift = 0): SyncedLeague {
       { tucId: 192, name: "LAM C" },
     ],
     games,
+  };
+}
+
+/** The league with these games marked cancelled in TUC, by TUC game id. */
+function cancelling(league: SyncedLeague, ...tucIds: number[]): SyncedLeague {
+  return {
+    ...league,
+    games: league.games.map((game) => (tucIds.includes(game.tucId) ? { ...game, result: null, cancelled: true } : game)),
   };
 }
 
@@ -471,7 +480,7 @@ describe("re-sync diffs", () => {
     next.teams[1]!.rating -= 4;
     next.games = next.games.filter((game) => game.tucId !== 55214);
     next.games.push({ ...next.games[0]!, tucId: 55300, week: 3, date: "2026-12-07", result: null });
-    await syncWith(leagueId, next);
+    await syncWith(leagueId, cancelling(next, 55210));
 
     const shown = await dashboardOf(leagueId);
     expect(shown.snapshots[0]!.diff).toEqual({
@@ -480,6 +489,7 @@ describe("re-sync diffs", () => {
       ratingsChanged: 2,
       gamesAdded: 1,
       gamesRemoved: 1,
+      gamesCancelled: 1,
     });
     expect(shown.snapshots[1]!.diff).toBeNull();
 
@@ -487,9 +497,12 @@ describe("re-sync diffs", () => {
     render(<Stub initialEntries={[`/leagues/${leagueId}`]} />);
     expect(
       await screen.findByRole("cell", {
-        name: "3 games scored, 1 score corrected, 2 ratings changed, 1 game added, 1 game removed",
+        name: "3 games scored, 1 score corrected, 2 ratings changed, 1 game added, 1 game removed, 1 game cancelled",
       }),
     ).toBeInTheDocument();
+    const latest = screen.getByRole("cell", { name: /1 game cancelled/ }).closest("tr")!;
+    expect(within(latest).getAllByRole("cell").map((cell) => cell.textContent).slice(1, 5)).toEqual(["30", "30", "18", "1"]);
+    expect(screen.getByRole("columnheader", { name: "Cancelled" })).toBeInTheDocument();
     expect(screen.getByRole("cell", { name: "First snapshot" })).toBeInTheDocument();
   });
 });
@@ -532,6 +545,16 @@ describe("the Fairness page", () => {
       blowouts: 0,
       scoredGames: 1,
     });
+  });
+
+  it("leaves cancelled games out of each team's timeslots, fields and rematches", async () => {
+    const leagueId = await newLeague();
+    // Team 1 v Team 2 is cancelled in week 2.
+    await syncWith(leagueId, cancelling(tucLeague(), 55200));
+
+    const { teams } = await fairnessOf(leagueId);
+    expect(team(teams, "Team 1")).toMatchObject({ timeslots: { "19:00": 1 }, fields: { "LAM A": 1 }, rematches: [] });
+    expect(team(teams, "Team 3")).toMatchObject({ timeslots: { "19:00": 2 }, rematches: [{ opponent: "Team 4", games: 2 }] });
   });
 
   it("rebuilds weekly rating history from rating points", async () => {
@@ -812,6 +835,21 @@ describe("generating a schedule", () => {
       weights: defaultWeights,
       constraints: [],
     });
+  });
+
+  it("leaves cancelled games out of history, while a night lost entirely keeps its week number", async () => {
+    const leagueId = await newLeague();
+    const week2 = Array.from({ length: 15 }, (_, index) => 55200 + index);
+    // Team 1 v Team 2 is cancelled in week 1, and all of week 2 is lost.
+    await syncWith(leagueId, cancelling(tucLeague(), 55100, ...week2));
+
+    const runId = await startedRun(leagueId);
+
+    const { run } = await runOf(leagueId, runId);
+    expect(run.problem).toMatchObject({ targetWeek: 3, regularSeasonWeeks: 7 });
+    expect(run.problem.history).toHaveLength(14);
+    expect(run.problem.history.map((game) => game.week)).not.toContain(2);
+    expect(run.problem.history).not.toContainEqual(expect.objectContaining({ teams: ["Team 1", "Team 2"] }));
   });
 
   it("stores an overridden target week, rating window, timeout and the single-thread flag", async () => {
@@ -1570,6 +1608,7 @@ describe("TUC weeks", () => {
           awayTeamId: tucId(game.teams[1]),
           label: null,
           result: null,
+          cancelled: false,
         })),
       ],
     };
@@ -1631,6 +1670,24 @@ describe("TUC weeks", () => {
     expect(within(compared).getByRole("row", { name: /^TUC/ }).textContent).toBe(
       `TUC (matches Run ${matching})58100807010060`,
     );
+  });
+
+  it("scores a cancelled game in its own week's slot, shows it cancelled, and leaves an earlier one out of history", async () => {
+    const leagueId = await newLeague();
+    // Team 1 v Team 2 is cancelled in week 1; Team 7 v Team 8 at 20:00 on LAM A in week 2.
+    await syncWith(leagueId, cancelling(tucLeague(), 55100, 55203));
+    const runId = await solvedWeek2(leagueId, (problem) => pairInOrder(problem));
+    const requests: ScoreRequest[] = [];
+
+    const shown = await reviewWith(leagueId, runId, async (request) => (requests.push(request), scored()));
+
+    expect(requests[0]!.problem.history).toHaveLength(14);
+    expect(requests[0]!.games).toHaveLength(15);
+    expect(requests[0]!.games).toContainEqual({ field: "LAM A", timeslot: "20:00", teams: ["Team 7", "Team 8"] });
+    expect(shown.run.problem.history).toHaveLength(14);
+    renderReview(shown, leagueId, runId);
+    const tuc = (await screen.findByRole("heading", { name: "TUC week" })).closest("section")!;
+    expect(within(tuc).getByText("Cancelled in TUC: Team 7 v Team 8 (20:00, LAM A).")).toBeInTheDocument();
   });
 
   it("labels the week diverged when it matches no stored schedule, and relabels it after each re-sync", async () => {
@@ -1853,6 +1910,33 @@ describe("backtests", () => {
     // The report covers only the seed that finished.
     expect((await reportOf(leagueId, mixed)).seedsCounted).toBe(1);
     expect((await reportOf(leagueId, broken)).seedsCounted).toBe(0);
+  });
+
+  it("leaves cancelled games out of the real season's rematches", async () => {
+    const leagueId = await newLeague({ past: "on" });
+    // Week 2 repeats week 1's pairs, but Team 1 v Team 2's repeat is cancelled.
+    await syncWith(leagueId, cancelling(tucLeague(), 55200));
+    const started: Started = [];
+    await requestBacktest(leagueId, {}, started);
+
+    const shown = await reportOf(leagueId, started[0]![0]);
+    expect(shown.rows.find((row) => row.metric === "rematchGames")).toMatchObject({ real: 14 });
+  });
+
+  it("still scores a real week whose night was lost entirely", async () => {
+    const leagueId = await newLeague({ past: "on" });
+    const week2 = Array.from({ length: 15 }, (_, index) => 55200 + index);
+    await syncWith(leagueId, cancelling(tucLeague(), ...week2));
+    const started: Started = [];
+    await requestBacktest(leagueId, {}, started);
+    const scoredWeeks: number[] = [];
+
+    await backtestPage(
+      { request: get(`http://localhost/leagues/${leagueId}/backtests/${started[0]![0]}`), params: { leagueId, backtestId: started[0]![0] } },
+      deps({ score: async (request) => (scoredWeeks.push(request.problem.targetWeek), scored()) }),
+    );
+
+    expect(scoredWeeks.sort()).toEqual([1, 2]);
   });
 
   it("draws the same simulated results when re-run with the same seeds and inputs, and different ones per seed", async () => {
