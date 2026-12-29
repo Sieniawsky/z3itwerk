@@ -28,6 +28,7 @@ export type {
   PlayoffPin,
   SolveProblem,
   SolveResult,
+  Swap,
   Weights,
 } from "./generated/types";
 

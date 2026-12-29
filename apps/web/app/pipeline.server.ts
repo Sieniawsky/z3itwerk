@@ -1,7 +1,9 @@
+import type { Game, Swap } from "@z3itwerk/schema";
 import { type SyncedLeague, isFinalized } from "@z3itwerk/scraper";
 import { type League, findLeague } from "./leagues.server";
 import { poolFor } from "./pool.server";
 import {
+  bracketPopulated,
   createRun,
   defaultTimeLimitSeconds,
   failStaleRuns,
@@ -14,7 +16,8 @@ import { beginSync, latestSync, runSync } from "./sync.server";
 
 export type Email = { subject: string; text: string };
 
-export type PipelineStatus = "watching" | "finalized" | "stopped";
+/** "bracket": the Week before is finalized, and the pipeline waits for this Playoff week's bracket. */
+export type PipelineStatus = "watching" | "finalized" | "stopped" | "bracket";
 
 export type Pipeline = { week: number; status: PipelineStatus; reason: string | null; updatedAt: Date };
 
@@ -30,15 +33,26 @@ export type PipelineDeps = {
   now?: Date;
 };
 
-/** A league due a check: of the Week it watches, or of the Week it expects next. */
-type Due = { id: string; name: string; teamCount: number; week: number; watching: boolean };
+/** A league due a check: of the Week it watches, or of the Week it expects next, maybe a bracket it waits for. */
+type Due = { id: string; name: string; teamCount: number; week: number; watching: boolean; bracket: boolean };
+
+/**
+ * SQL, over a pipeline `p` of league `l`: whether the Week after it is a Playoff week whose bracket the pipeline waits
+ * for, since the Week is finalized and the next has neither a Playoff run, a Selected schedule nor a stopped pipeline.
+ */
+const waitingForBracket = `(p.status = 'finalized' AND p.week >= l.season_length - ${playoffWeeks} AND p.week < l.season_length
+  AND NOT EXISTS (SELECT 1 FROM run_batches WHERE league_id = l.id AND target_week = p.week + 1)
+  AND NOT EXISTS (SELECT 1 FROM selected_schedules WHERE league_id = l.id AND week = p.week + 1)
+  AND NOT EXISTS (SELECT 1 FROM pipelines WHERE league_id = l.id AND week = p.week + 1 AND status = 'stopped'))`;
 
 /**
  * The scheduled check of the Automatic pipeline, for each Active league (in Toronto time):
  * - while the Week just played is neither finalized nor stopped, it Syncs, then finalizes the Week, keeps watching it,
  *   or stops it with one email for an issue or failure;
  * - once a week has passed since the league's last game night in its latest Sync snapshot, it Syncs to find the next
- *   Week, which the scheduler may have entered in TUC since, and watches that Week if its game night is over.
+ *   Week, which the scheduler may have entered in TUC since, and watches that Week if its game night is over;
+ * - while a finalized Week is followed by a Playoff week, it Syncs until that week's bracket is populated in TUC, then
+ *   launches its one Playoff run.
  * Leagues never synced have no game night yet, so are skipped.
  */
 export async function checkLeagues(deps: PipelineDeps, leagueId?: string): Promise<void> {
@@ -46,14 +60,14 @@ export async function checkLeagues(deps: PipelineDeps, leagueId?: string): Promi
   const { rows } = await poolFor(deps.databaseUrl).query<Due>(
     `SELECT l.id::text, s.league_name AS name, l.team_count AS "teamCount",
        CASE WHEN p.status IS DISTINCT FROM 'watching' AND p.status IS NOT NULL THEN w.week + 1 ELSE w.week END AS week,
-       coalesce(p.status, 'watching') = 'watching' AS watching
+       coalesce(p.status, 'watching') = 'watching' AS watching, coalesce(${waitingForBracket}, false) AS bracket
      FROM leagues l
      JOIN sync_snapshots s ON s.id = (SELECT max(id) FROM sync_snapshots WHERE league_id = l.id)
      JOIN LATERAL (SELECT week, date FROM snapshot_games
                    WHERE snapshot_id = s.id AND date < $1::date ORDER BY week DESC LIMIT 1) w ON true
      LEFT JOIN pipelines p ON p.league_id = l.id AND p.week = w.week
      WHERE NOT l.past AND ($2::bigint IS NULL OR l.id = $2)
-       AND (coalesce(p.status, 'watching') = 'watching'
+       AND (coalesce(p.status, 'watching') = 'watching' OR ${waitingForBracket}
          OR (w.date + 7 < $1::date AND w.week < l.season_length
            AND NOT EXISTS (SELECT 1 FROM snapshot_games g WHERE g.snapshot_id = s.id AND g.week > w.week)))
      ORDER BY l.id`,
@@ -90,7 +104,11 @@ async function checkLeague(deps: PipelineDeps, league: Due, today: string): Prom
 
   const played = synced.games.filter((game) => game.date < today);
   const week = Math.max(0, ...played.map((game) => game.week));
-  if (week < league.week) return; // TUC has no later Week whose game night is over
+  if (week < league.week) {
+    // TUC has no later Week whose game night is over.
+    if (league.bracket) await launchBatch(deps, league.id, league.week, true); // Playoff weeks are always in TUC
+    return;
+  }
   const date = played.find((game) => game.week === week)!.date;
   const watched = await pool.query(
     `INSERT INTO pipelines (league_id, week, status) VALUES ($1, $2, 'watching')
@@ -113,7 +131,7 @@ async function checkLeague(deps: PipelineDeps, league: Due, today: string): Prom
   if (mismatch) return stop(deps, league, week, `TUC's data doesn't match what is expected: ${mismatch}.`);
   if (isFinalized(synced.games, week)) {
     // Before finalizing, so a launch that crashes stops the Week with an email instead of passing silently.
-    if (!synced.games.some((game) => game.week === week + 1)) await launchBatch(deps, league.id, week + 1);
+    await launchBatch(deps, league.id, week + 1, synced.games.some((game) => game.week === week + 1));
     await pool.query(
       "UPDATE pipelines SET status = 'finalized', updated_at = now() WHERE league_id = $1 AND week = $2 AND status = 'watching'",
       [league.id, week],
@@ -129,12 +147,17 @@ async function checkLeague(deps: PipelineDeps, league: Due, today: string): Prom
 }
 
 /**
- * Launches the Run batch for a Regular season Target week: the league's saved defaults, a tighter and a wider Rating
- * window, and two other seeds. None when the week already has a batch or a Selected schedule.
+ * Launches the Run batch for a Target week: for a Regular season week not yet in TUC, the league's saved defaults, a
+ * tighter and a wider Rating window, and two other seeds; for a Playoff week, which TUC always has first, one Playoff
+ * run with the defaults once its bracket is populated. None when the week already has a batch or a Selected schedule.
  */
-async function launchBatch(deps: PipelineDeps, leagueId: string, week: number): Promise<void> {
+async function launchBatch(deps: PipelineDeps, leagueId: string, week: number, inTuc: boolean): Promise<void> {
   const league = (await findLeague(deps.databaseUrl, leagueId))!;
-  if (week > league.seasonLength - playoffWeeks) return; // Playoff weeks get a Playoff run instead (#26).
+  const snapshot = (await latestSnapshot(deps.databaseUrl, league.id))!;
+  const playoff = week > league.seasonLength - playoffWeeks;
+  if (week > league.seasonLength || (playoff ? !(await bracketPopulated(deps.databaseUrl, league, snapshot.id, week)) : inTuc)) {
+    return;
+  }
   const { rows } = await poolFor(deps.databaseUrl).query<{ id: string }>(
     `INSERT INTO run_batches (league_id, target_week)
      SELECT $1, $2 WHERE NOT EXISTS (SELECT 1 FROM selected_schedules WHERE league_id = $1 AND week = $2)
@@ -142,7 +165,6 @@ async function launchBatch(deps: PipelineDeps, leagueId: string, week: number): 
     [league.id, week],
   );
   if (!rows[0]) return;
-  const snapshot = (await latestSnapshot(deps.databaseUrl, league.id))!;
   const defaults: RunSettings = {
     targetWeek: week,
     ratingWindow: league.ratingWindow,
@@ -150,7 +172,7 @@ async function launchBatch(deps: PipelineDeps, leagueId: string, week: number): 
     singleThread: false,
     weights: league.weights,
   };
-  const variations: Partial<RunSettings>[] = [
+  const variations: Partial<RunSettings>[] = playoff ? [{}] : [
     {},
     { ratingWindow: Math.round(league.ratingWindow * 0.8) },
     { ratingWindow: Math.round(league.ratingWindow * 1.2) },
@@ -200,7 +222,8 @@ export async function notifyBatches(deps: PipelineDeps, batchId?: string): Promi
       if (claimed.rowCount === 1) {
         const league = (await findLeague(deps.databaseUrl, batch.leagueId))!;
         const { rows: runs } = await client.query<BatchRun>(
-          `SELECT id::text, status, (result->'score'->>'value')::float AS score, result->'rules' AS rules, error
+          `SELECT id::text, status, (result->'score'->>'value')::float AS score, result->'rules' AS rules, error,
+             result->'swaps' AS swaps, (result->>'scoreChange')::float AS "scoreChange"
            FROM runs WHERE batch_id = $1 ORDER BY runs.id`,
           [batch.id],
         );
@@ -216,7 +239,16 @@ export async function notifyBatches(deps: PipelineDeps, batchId?: string): Promi
   }
 }
 
-type BatchRun = { id: string; status: RunStatus; score: number | null; rules: string[] | null; error: string | null };
+type BatchRun = {
+  id: string;
+  status: RunStatus;
+  score: number | null;
+  rules: string[] | null;
+  error: string | null;
+  /** A Playoff run's; null for a Regular season Run or no schedule. */
+  swaps: Swap[] | null;
+  scoreChange: number | null;
+};
 
 function batchEmail(appUrl: string, league: League, week: number, runs: BatchRun[]): Email {
   const name = league.name ?? `League ${league.id}`;
@@ -230,6 +262,17 @@ function batchEmail(appUrl: string, league: League, week: number, runs: BatchRun
     return {
       subject: `${name}: week ${week} has no schedule`,
       text: `No run in the batch found a valid schedule.\n\n${reports.join("\n")}\n\nReview them from:\n${link(runs[0]!.id)}\n`,
+    };
+  }
+  if (best.swaps) {
+    const game = (game: Game) => `${game.teams[0]} vs ${game.teams[1]} (${game.timeslot}, ${game.field})`;
+    const swaps = best.swaps.map((swap) => `Swap ${game(swap.games[0])} with ${game(swap.games[1])}`);
+    const change = best.scoreChange ?? 0;
+    return {
+      subject: `${name}: week ${week} ${swaps.length ? "playoff swaps ready" : "no swaps needed"}`,
+      text:
+        `${swaps.length ? swaps.join("\n") : "No swaps needed."}\n\n` +
+        `Schedule score ${change >= 0 ? "+" : ""}${change} against TUC's week.\n\nReview it from:\n${link(best.id)}\n`,
     };
   }
   const worst = scored.at(-1)!;
@@ -307,11 +350,19 @@ async function stop(deps: PipelineDeps, league: Due, week: number, reason: strin
   }
 }
 
-/** The pipeline of the league's latest watched Week; null before the first scheduled check. */
+/**
+ * The pipeline of the league's latest watched Week, or of the Playoff week whose bracket it waits for; null before the
+ * first scheduled check.
+ */
 export async function pipelineStatus(databaseUrl: string, leagueId: string): Promise<Pipeline | null> {
   const { rows } = await poolFor(databaseUrl).query<Pipeline>(
-    `SELECT week, status, reason, updated_at AS "updatedAt" FROM pipelines
-     WHERE league_id = $1 ORDER BY week DESC LIMIT 1`,
+    // A Playoff week waiting for its bracket outranks its own pipeline, which a re-run left watching.
+    `SELECT week, status, reason, "updatedAt" FROM (
+       SELECT week, status, reason, updated_at AS "updatedAt", false AS bracket FROM pipelines WHERE league_id = $1
+       UNION ALL
+       SELECT p.week + 1, 'bracket', NULL, p.updated_at, true FROM pipelines p JOIN leagues l ON l.id = p.league_id
+       WHERE p.league_id = $1 AND ${waitingForBracket}) pipeline
+     ORDER BY week DESC, bracket DESC LIMIT 1`,
     [leagueId],
   );
   return rows[0] ?? null;

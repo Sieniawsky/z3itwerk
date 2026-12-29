@@ -96,6 +96,7 @@ const pipelineText = {
   watching: "waiting for every score.",
   finalized: "finalized.",
   stopped: "stopped.",
+  bracket: "waiting for bracket.",
 } as const;
 
 function describeDiff(diff: SnapshotDiff): string {
@@ -214,8 +215,8 @@ export default function LeaguePage() {
         {league.past ? null : (
           <Panel title="Automatic pipeline">
             <Text as="p" size="2" color="gray">
-              Syncs every 3 hours from the morning after game night until the week is finalized, and emails you about
-              any issue.
+              Syncs every 3 hours from the morning after game night until the week is finalized, and before a playoff
+              week until its bracket is populated, and emails you about any issue.
             </Text>
             <Text as="p" role="status" mt="2">
               {pipeline
