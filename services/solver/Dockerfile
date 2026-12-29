@@ -13,6 +13,6 @@ FROM public.ecr.aws/lambda/python:3.12
 COPY --from=build ${LAMBDA_TASK_ROOT} ${LAMBDA_TASK_ROOT}
 COPY . ${LAMBDA_TASK_ROOT}
 
-# SST sets the handler to the workspace path plus module, services.solver.handler.handler, but the package
-# is copied in as solver/, so make services.solver (a namespace package) point at it.
-RUN mkdir -p ${LAMBDA_TASK_ROOT}/services && ln -s ../solver ${LAMBDA_TASK_ROOT}/services/solver
+# SST copies the project in whole and names the handler src.solver.handler.handler, but the solver's modules
+# import each other as solver.*, so src/ must be on the import path too.
+ENV PYTHONPATH=${LAMBDA_TASK_ROOT}/src
