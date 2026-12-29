@@ -1345,3 +1345,145 @@ describe("hand-editing a schedule", () => {
     expect(screen.queryByRole("button", { name: "Swap games" })).not.toBeInTheDocument();
   });
 });
+
+describe("TUC weeks", () => {
+  type Games = Extract<SolveResult, { games: unknown }>["games"];
+  /** The league as tucLeague() has it, but with week 2 holding these games, by team name. */
+  function withWeek2(games: Array<{ field: string; timeslot: string; teams: [string, string] }>): SyncedLeague {
+    const league = tucLeague();
+    const tucId = (name: string) => 10699 + Number(name.replace("Team ", ""));
+    return {
+      ...league,
+      games: [
+        ...league.games.filter((game) => game.week !== 2),
+        ...games.map((game, index) => ({
+          tucId: 56000 + index,
+          week: 2,
+          date: "2026-11-30",
+          timeslot: game.timeslot,
+          field: game.field,
+          homeTeamId: tucId(game.teams[0]),
+          awayTeamId: tucId(game.teams[1]),
+          result: null,
+        })),
+      ],
+    };
+  }
+
+  /** Week 2 as TUC has it (the same pairings and slots as week 1), listed backwards with home and away swapped. */
+  const tucGames = (problem: SolveProblem) =>
+    problem.history
+      .map(({ field, timeslot, teams }) => ({ field, timeslot, teams: [teams[1], teams[0]] as [string, string] }))
+      .reverse();
+
+  async function solvedWeek2(leagueId: string, solve: (problem: SolveProblem) => SolveResult) {
+    const runId = await startedRun(leagueId, { targetWeek: "2" });
+    await executeRun(databaseUrl, runId, async (problem) => solve(problem));
+    return runId;
+  }
+
+  async function reviewWith(leagueId: string, runId: string, score: (request: ScoreRequest) => Promise<ScoreResult>) {
+    const shown = await review(
+      { request: get(`http://localhost/leagues/${leagueId}/runs/${runId}`), params: { leagueId, runId } },
+      deps({ score }),
+    );
+    if (shown instanceof Response) throw new Error("expected the review page");
+    return shown;
+  }
+
+  it("labels a TUC week as matching the first stored schedule with the same games, and scores it once per sync", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    const matching = await solvedWeek2(leagueId, (problem) => ({
+      ...pairInOrder(problem),
+      games: tucGames(problem) as Games,
+    }));
+    const other = await solvedWeek2(leagueId, (problem) => pairInOrder(problem));
+    const requests: ScoreRequest[] = [];
+    const record = async (request: ScoreRequest) => (requests.push(request), scored(58));
+
+    const shown = await reviewWith(leagueId, other, record);
+
+    expect(shown.tucWeek).toMatchObject({ week: 2, matchedRunId: matching, result: scored(58) });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.problem).toMatchObject({ targetWeek: 2, schemaVersion: "3" });
+    expect(requests[0]!.problem.history).toHaveLength(15);
+    expect(requests[0]!.games).toHaveLength(15);
+    expect(requests[0]!.games[0]).toEqual({ field: "LAM A", timeslot: "19:00", teams: ["Team 1", "Team 2"] });
+
+    await reviewWith(leagueId, matching, record);
+    expect(requests).toHaveLength(1);
+
+    renderReview(shown, leagueId, other);
+    const tuc = (await screen.findByRole("heading", { name: "TUC week" })).closest("section")!;
+    expect(within(tuc).getByRole("link", { name: `Run ${matching}` })).toHaveAttribute(
+      "href",
+      `/leagues/${leagueId}/runs/${matching}`,
+    );
+    expect(within(tuc).getByText("Team 1 and Team 11 are 45 apart, the largest gap this week.")).toBeInTheDocument();
+    expect(within(tuc).getByRole("row", { name: /Rating gap/ }).textContent).toBe("Rating gap (mean, min, max)30, 5, 45");
+    const compared = screen.getByRole("table", { name: "Runs for week 2" });
+    expect(within(compared).getByRole("row", { name: /^TUC/ }).textContent).toBe(
+      `TUC (matches Run ${matching})58100807010060`,
+    );
+  });
+
+  it("labels the week diverged when it matches no stored schedule, and relabels it after each re-sync", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    let alphabetical: Games | undefined;
+    const matching = await solvedWeek2(leagueId, (problem) => ({
+      ...pairInOrder(problem),
+      games: tucGames(problem) as Games,
+    }));
+    const other = await solvedWeek2(leagueId, (problem) => {
+      const result = pairInOrder(problem);
+      alphabetical = (result as { games: Games }).games;
+      return result;
+    });
+    let scorings = 0;
+    const score = async () => (scorings++, scored());
+    expect((await reviewWith(leagueId, other, score)).tucWeek).toMatchObject({ matchedRunId: matching, diverged: false });
+
+    await syncWith(leagueId, withWeek2(alphabetical!));
+    expect((await reviewWith(leagueId, matching, score)).tucWeek?.matchedRunId).toBe(other);
+
+    const [first, second, ...rest] = alphabetical!;
+    await syncWith(leagueId, withWeek2([{ ...first, teams: second.teams }, { ...second, teams: first.teams }, ...rest]));
+    const diverged = await reviewWith(leagueId, matching, score);
+    expect(diverged.tucWeek).toMatchObject({ week: 2, matchedRunId: null, diverged: true });
+    // Each re-sync's snapshot is scored afresh.
+    expect(scorings).toBe(3);
+
+    renderReview(diverged, leagueId, matching);
+    expect(within((await screen.findByRole("heading", { name: "TUC week" })).closest("section")!).getByText(/Diverged/)).toBeInTheDocument();
+  });
+
+  it("labels nothing while the week has no stored schedule, and says the engine could not score it", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    const failed = await solvedWeek2(leagueId, () => {
+      throw new Error("No schedule found within 60 seconds.");
+    });
+    const shown = await reviewWith(leagueId, failed, async () => {
+      throw new Error("Engine timed out.");
+    });
+    expect(shown.tucWeek).toMatchObject({ matchedRunId: null, diverged: false, result: null, scoreError: "Engine timed out." });
+    renderReview(shown, leagueId, failed);
+    const tuc = (await screen.findByRole("heading", { name: "TUC week" })).closest("section")!;
+    expect(within(tuc).getByText(/No schedule for week 2 is stored yet/)).toBeInTheDocument();
+    expect(within(tuc).getByText(/could not score it\. Engine timed out\./)).toBeInTheDocument();
+  });
+
+  it("shows no TUC week for a week TUC has no games in", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    const runId = await startedRun(leagueId);
+    await executeRun(databaseUrl, runId, async (problem) => pairInOrder(problem));
+    const shown = await runOf(leagueId, runId);
+    expect(shown.tucWeek).toBeNull();
+    renderReview(shown, leagueId, runId);
+    await screen.findByRole("table", { name: "Runs for week 3" });
+    expect(screen.queryByRole("heading", { name: "TUC week" })).not.toBeInTheDocument();
+  });
+});
