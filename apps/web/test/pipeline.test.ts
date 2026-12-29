@@ -1,5 +1,6 @@
 import type { SyncedGame, SyncedLeague } from "@z3itwerk/scraper";
-import { LoginRequired } from "@z3itwerk/scraper";
+import { readFileSync } from "node:fs";
+import { LoginRequired, sync } from "@z3itwerk/scraper";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { prepareDatabase } from "../app/db.server";
 import { addLeague, findLeague, markPast } from "../app/leagues.server";
@@ -474,6 +475,165 @@ describe("a selected schedule", () => {
     await check("2026-11-24T06:00:00-05:00", tucLeague(1, undefined, 1));
 
     expect(await pipelineStatus(databaseUrl, leagueId)).toMatchObject({ week: 1, status: "finalized" });
+    expect(started).toEqual([]);
+  });
+});
+
+// Relative to apps/web, where the tests run: jsdom gives import.meta.url no file path.
+const page = (name: string) => readFileSync(`../../services/scraper/test/fixtures/zuluru/${name}`, "utf8");
+
+/**
+ * League 863 as the scraper reads the playoff spike's saved Zuluru pages: 11 Weeks, of which 9 to 11 are Playoff weeks
+ * with populated brackets.
+ */
+async function playoffFixture(): Promise<SyncedLeague> {
+  const tuc = "https://www.tuc.org/zuluru";
+  const pages: Record<string, string> = {
+    [`${tuc}/leagues/view?league=863`]: page("playoffs/populated/league-view.html"),
+    [`${tuc}/leagues/schedule?league=863`]: page("playoffs/populated/league-schedule.html"),
+  };
+  const fetch = async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url === "https://www.tuc.org/user/login") {
+      return init?.method === "POST"
+        ? new Response(null, { status: 302, headers: { "set-cookie": "SSESSabc=token; path=/" } })
+        : new Response(page("login/failed.html"));
+    }
+    // Only one game page is saved, so every game shares it.
+    return new Response(url.includes("games/view") ? page("playoffs/populated/game-playoff.html") : pages[url]);
+  };
+  return sync(`${tuc}/leagues/view?league=863`, { username: "scheduler", password: "secret" }, fetch as typeof globalThis.fetch);
+}
+
+/** A Playoff run's schedule: TUC's playoff week with the given score change and Swaps, by game index. */
+function playoffSchedule(problem: SolveProblem, scoreChange: number, swaps: Array<[number, number]> = []): SolveResult {
+  const games = problem.fixedMatchups!.map(({ field, timeslot, teams }) => ({ field, timeslot, teams }));
+  return {
+    ...scheduled(problem, 80),
+    games: games as [(typeof games)[number], ...typeof games],
+    swaps: swaps.map(([a, b]) => ({ games: [games[a]!, games[b]!] })),
+    scoreChange,
+  };
+}
+
+describe("playoff weeks", () => {
+  let fixture: SyncedLeague;
+  /** TUC as it looks with every week up to `week` entered, and that week's bracket populated but unplayed. */
+  const upTo = (week: number): SyncedLeague => ({
+    ...fixture,
+    games: fixture.games
+      .filter((game) => game.week <= week)
+      .map((game) => (game.week === week && week > 8 ? { ...game, result: null, cancelled: false } : game)),
+  });
+
+  beforeEach(async () => {
+    fixture ??= await playoffFixture();
+    leagueId = (await addLeague(databaseUrl, {
+      tucUrl: "https://www.tuc.org/zuluru/leagues/view?league=863",
+      teamCount: 30,
+      fieldCount: 3,
+      timeslots: ["19:00", "20:00", "21:00", "22:00", "23:00"],
+      seasonLength: 11,
+      blowoutThreshold: 7,
+      ratingWindow: 150,
+      past: false,
+    }))!;
+    // Before week 8 is played, with its unpopulated brackets showing no games yet.
+    await manualSync(upTo(8));
+  });
+
+  it("after the last regular-season week, syncs every 3 hours waiting for the bracket, launching no batch", async () => {
+    await check("2026-01-06T06:00:00-05:00", upTo(8));
+    await check("2026-01-06T09:00:00-05:00", upTo(8));
+    // Partly populated: the scraper skips the games whose teams TUC doesn't know yet.
+    const partial = upTo(9);
+    partial.games = partial.games.filter((game) => game.week < 9 || game.label?.startsWith("A"));
+    await check("2026-01-06T12:00:00-05:00", partial);
+
+    expect(fetched).toBe(3);
+    expect(started).toEqual([]);
+    expect(await pipelineStatus(databaseUrl, leagueId)).toMatchObject({ week: 9, status: "bracket", reason: null });
+  });
+
+  it("stops waiting with one email when a sync fails, and waits again once re-run", async () => {
+    await check("2026-01-06T06:00:00-05:00", upTo(8));
+    await check("2026-01-06T09:00:00-05:00", new Error("TUC answered 503"));
+    await check("2026-01-06T12:00:00-05:00", upTo(9));
+
+    expect(fetched).toBe(2);
+    expect(started).toEqual([]);
+    expect(emails.map((email) => email.subject)).toEqual([`${fixture.name}: week 9 stopped`]);
+    expect(await pipelineStatus(databaseUrl, leagueId)).toMatchObject({ week: 9, status: "stopped" });
+
+    expect(await rerunPipeline(databaseUrl, leagueId)).toBe(true);
+    expect(await pipelineStatus(databaseUrl, leagueId)).toMatchObject({ week: 9, status: "bracket", reason: null });
+    await check("2026-01-06T15:00:00-05:00", upTo(9));
+
+    expect(started).toHaveLength(1);
+  });
+
+  it("makes exactly one playoff run once the bracket is populated, keeping TUC's matchups, then stops syncing", async () => {
+    await check("2026-01-06T06:00:00-05:00", upTo(8));
+    await check("2026-01-06T09:00:00-05:00", upTo(9));
+    await check("2026-01-06T12:00:00-05:00", upTo(9));
+
+    expect(fetched).toBe(2);
+    expect(started).toHaveLength(1);
+    const run = (await findRun(databaseUrl, leagueId, started[0]!))!;
+    expect(run.targetWeek).toBe(9);
+    expect(run.problem.fixedMatchups).toHaveLength(15);
+    expect(run.problem.fixedMatchups![0]).toMatchObject({ teams: [expect.any(String), expect.any(String)] });
+    expect(await pipelineStatus(databaseUrl, leagueId)).toMatchObject({ week: 8, status: "finalized" });
+  });
+
+  it("makes the playoff run at once when the bracket is already populated as the week finalizes", async () => {
+    await check("2026-01-06T06:00:00-05:00", upTo(9));
+
+    expect(started).toHaveLength(1);
+  });
+
+  it("emails the playoff run's swaps and score change, once", async () => {
+    await check("2026-01-06T06:00:00-05:00", upTo(9));
+    await executeRun(databaseUrl, started[0]!, async (problem) => playoffSchedule(problem, 2.5, [[0, 14]]));
+    await notify();
+    await notify();
+
+    expect(emails).toHaveLength(1);
+    const run = (await findRun(databaseUrl, leagueId, started[0]!))!;
+    const [a, b] = [run.problem.fixedMatchups![0]!, run.problem.fixedMatchups![14]!];
+    expect(emails[0]!.subject).toBe(`${fixture.name}: week 9 playoff swaps ready`);
+    expect(emails[0]!.text).toBe(
+      `Swap ${a.teams[0]} vs ${a.teams[1]} (${a.timeslot}, ${a.field}) with ${b.teams[0]} vs ${b.teams[1]} (${b.timeslot}, ${b.field})\n\n` +
+        `Schedule score +2.5 against TUC's week.\n\nReview it from:\n${appUrl}/leagues/${leagueId}/runs/${started[0]}\n`,
+    );
+  });
+
+  it("emails \"no swaps needed\" when TUC's week already holds", async () => {
+    await check("2026-01-06T06:00:00-05:00", upTo(9));
+    await executeRun(databaseUrl, started[0]!, async (problem) => playoffSchedule(problem, 0));
+    await notify();
+
+    expect(emails[0]!.subject).toBe(`${fixture.name}: week 9 no swaps needed`);
+    expect(emails[0]!.text).toContain("No swaps needed.\n\nSchedule score +0 against TUC's week.");
+  });
+
+  it("waits for nothing once the scheduler selected a schedule for the playoff week", async () => {
+    await manualSync(upTo(9));
+    const league = (await findLeague(databaseUrl, leagueId))!;
+    const runId = await createRun(databaseUrl, league, (await latestSnapshot(databaseUrl, leagueId))!.id, {
+      targetWeek: 9,
+      ratingWindow: 150,
+      timeLimitSeconds: 60,
+      singleThread: false,
+      weights: league.weights,
+    });
+    await executeRun(databaseUrl, runId, async (problem) => playoffSchedule(problem, 0));
+    await selectSchedule(databaseUrl, leagueId, runId);
+
+    await check("2026-01-06T06:00:00-05:00", upTo(8));
+    await check("2026-01-06T09:00:00-05:00", upTo(9));
+
+    expect(fetched).toBe(1);
     expect(started).toEqual([]);
   });
 });
