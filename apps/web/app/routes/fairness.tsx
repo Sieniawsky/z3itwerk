@@ -54,7 +54,7 @@ export default function FairnessPage() {
         </nav>
       ) : null}
       {teams.length ? (
-        <Panel title="Per team">
+        <Panel title="Per team" className="panel-spaced">
           <Text as="p" size="2" color="gray" mb="3">
             Blowouts are games won by {league.blowoutThreshold} or more.{" "}
             {backtestId

@@ -67,6 +67,23 @@
   padding-inline: 1.5rem;
 }
 
+/* ---------- Links: each theme's highlight, not the browser's blue and purple ---------- */
+
+a {
+  color: var(--hot);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 50%, transparent);
+  text-underline-offset: 0.2em;
+}
+a:where(:hover) {
+  text-decoration-color: currentColor;
+  background: var(--accent-a3);
+}
+a:where(:focus-visible) {
+  outline: 2px solid var(--hot);
+  outline-offset: 2px;
+}
+
 /* ---------- Shell ---------- */
 
 .shell {
