@@ -105,7 +105,12 @@ export async function sync(
     }
     const slot = cells.eq(1).find('a[href*="games/view?game="]');
     if (!slot.length || !dates.length) continue;
-    const homeTeamId = teamId(cells.eq(3).find('a[id^="teams_team_"]').attr("id"));
+    // An unpopulated playoff game names its teams in plain text ("A1 [1st seed]", "Winner of game A-1"), with no link.
+    // shortcut: such games are skipped until both teams are known; Playoff runs (#23) need them, with the label in cell 0.
+    const home = cells.eq(3).find('a[id^="teams_team_"]');
+    const away = cells.eq(4).find('a[id^="teams_team_"]');
+    if (!home.length || !away.length) continue;
+    const homeTeamId = teamId(home.attr("id"));
     const tucId = Number(new URL(slot.attr("href") ?? "", tuc).searchParams.get("game"));
     const field = cells.eq(2).text().trim();
     const fieldId = Number(cells.eq(2).find('a[id^="fields_field_"]').attr("id")?.replace("fields_field_", ""));
@@ -117,7 +122,7 @@ export async function sync(
       timeslot: startTime(slot.text()),
       field,
       homeTeamId,
-      awayTeamId: teamId(cells.eq(4).find('a[id^="teams_team_"]').attr("id")),
+      awayTeamId: teamId(away.attr("id")),
       result: await result(cells.eq(5).text(), () => ratingPoints(get, tucId, homeTeamId)),
     });
   }

@@ -63,6 +63,17 @@ Rating points live only on game pages, so a full **Sync** costs about 1 request 
 - Team names contain emoji, `&amp;`, `&#039;`, superscripts and trailing ` /` or ` +`. The trailing marks come from shirt-colour images next to the name, not from the name itself.
 - Neither league had games entered but not yet played. Such a game would presumably look like "not entered" on a future date, but this is unverified.
 
+## Playoff weeks (#21)
+
+Checked on 2026-12-29, logged in, against league 932 (division 1267). A coordinator had created, but not published, the last regular-season week (2027-01-04) and all three playoff weeks (2027-01-25, 02-01, 02-08). The 2026-12-28 and 2027-01-11/18 nights have no games, so date headers skip them. `/leagues/schedule?league=932` and `/divisions/schedule?division=1267` list the same rows.
+
+- Unpublished games are visible only when logged in. Anonymously, the schedule stops at the last published week (2026-12-21). Logged in, every unpublished row is `<tr class="unpublished">` (yellow in the browser). Published rows have no class. Unpublished is not the same as playoff: the 2027-01-04 week is unpublished but is an ordinary regular-season week with real teams.
+- An unpopulated playoff game: the home and away cells hold plain text with **no `a#teams_team_*` link**. Week 1 of the playoffs names seeds (`A1 [1st seed]`, `B4 [12th seed]`). Weeks 2 and 3 name earlier games (`Winner of game A-1`, `Loser of game D-2`). The game page (`/games/view?game=<id>`) shows the same text under "Home Team"/"Away Team". The scraper skips any row without both team links, so a bracket's games arrive only once Zuluru fills in its teams.
+- The game label: the first cell (empty in regular weeks) holds the game's label. In playoff weeks 1 and 2 it is a bracket position (`A-1` … `D-6`: pools A–C of 8 teams, pool D of 6). In the final playoff week it is the **Placement game** label (`1st`, `3rd`, … `29th`, one per odd place, 15 games). Read it with `td:first-child` in the same row as the `games/view?game=<id>` link. The game page does **not** show it.
+- Populated detection (unverified until a populated bracket is captured): a playoff week is populated when every one of its rows has a team link in both team cells. A **Playoff week** is one of a league's last three weeks by date header, whether or not its games are populated.
+- Timeslots in an unpopulated bracket are a draft. Placement labels are not yet in the PRD's default pinned slots (1st place is on LAM C at 7pm, 9th on LAM B at 8pm), which is what a **Playoff run** fixes.
+- Not yet captured: a populated bracket. The bracket fills after the 2027-01-04 week is played. Capture `playoffs/populated/` then, to confirm that Zuluru keeps the game ids and labels and replaces the placeholder text with team links.
+
 ## Fixtures
 
 `services/scraper/test/fixtures/zuluru/`, fetched anonymously:
@@ -70,5 +81,6 @@ Rating points live only on game pages, so a full **Sync** costs about 1 request 
 - `active/` (league 932): `league-view`, `league-standings`, `league-schedule`, `game-normal`, `game-tie`
 - `completed/` (league 885): `league-view`, `league-standings`, `league-schedule`, `game-normal`, `game-not-entered`, `game-default`
 - `login/failed.html`: the Drupal failed-login response, with `form_build_id` redacted
+- `playoffs/unpopulated/` (league 932, **fetched logged in** on 2026-12-29): `league-view`, `league-standings`, `league-schedule` (one unpublished regular week and three unpublished, unpopulated playoff weeks), `game-seeded` (playoff week 1, with the "Double-check your details" notice), `game-placement` (the 1st place game). The notice's name and address, coordinator names and person ids, the account menu's own franchises and teams, `theme_token`, `_Token` values and form names were replaced with placeholders.
 
 The coordinator names and person ids in `league-view.html` were replaced with placeholders. The fixtures contain no credentials or session cookies.

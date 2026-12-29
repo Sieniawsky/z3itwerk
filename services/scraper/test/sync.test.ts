@@ -154,6 +154,35 @@ describe("sync", () => {
     expect(league.games.find((game) => game.tucId === 55910)?.result?.homeRatingPoints).toBe(18);
   });
 
+  it("imports an unpublished week but skips playoff games whose teams are not yet known", async () => {
+    // Logged in, TUC also shows unpublished weeks: a regular week with teams, and an unpopulated bracket.
+    const pages = withGamePages(
+      {
+        [`${tuc}/leagues/view?league=932`]: page("playoffs/unpopulated/league-view.html"),
+        [`${tuc}/leagues/schedule?league=932`]: page("playoffs/unpopulated/league-schedule.html"),
+      },
+      "932",
+      () => page("active/game-tie.html"),
+    );
+
+    const league = await sync(`${tuc}/leagues/view?league=932`, credentials, fakeTuc(pages).fetch);
+
+    expect(league.teams).toHaveLength(30);
+    expect(league.games).toHaveLength(90);
+    expect(league.games.find((game) => game.tucId === 56193)).toEqual({
+      tucId: 56193,
+      week: 6,
+      date: "2027-01-04",
+      timeslot: "19:00",
+      field: "LAM C",
+      homeTeamId: 10722,
+      awayTeamId: 10721,
+      result: null,
+    });
+    // "A1 [1st seed]", "Winner of game A-5": no team links, so weeks 7 to 9 have no games yet.
+    expect(league.games.filter((game) => game.week > 6)).toEqual([]);
+  });
+
   it("refuses a URL that is not a TUC league", async () => {
     const { fetch, requested } = fakeTuc({});
     await expect(sync("https://example.com/zuluru/leagues/view?league=932", credentials, fetch)).rejects.toBeInstanceOf(
