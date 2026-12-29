@@ -1,7 +1,6 @@
 import { engine, invokeInBackground } from "./deps.server";
-import { batchOf } from "./pipeline.server";
 import { postgresUrl } from "./pool.server";
-import { executeRun } from "./runs.server";
+import { batchOf, executeRun } from "./runs.server";
 import type { Linked } from "./sync-worker";
 
 /**

@@ -1545,7 +1545,7 @@ describe("the selected schedule", () => {
     const shown = await runOf(leagueId, second);
     expect(shown.selection).toEqual({ runId: first, locked: true });
     renderReview(shown, leagueId, second);
-    expect(await screen.findByRole("table", { name: "Runs for week 2" })).toBeInTheDocument();
+    expect(await screen.findByText("Week 2 is finalized, so its selected schedule can no longer change.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Mark as selected schedule" })).not.toBeInTheDocument();
   });
 });

@@ -226,6 +226,15 @@ export async function executeRun(
   );
 }
 
+/** The Run batch a Run belongs to; null for one the scheduler started. */
+export async function batchOf(databaseUrl: string, runId: string): Promise<string | null> {
+  const { rows } = await poolFor(databaseUrl).query<{ batchId: string | null }>(
+    `SELECT batch_id::text AS "batchId" FROM runs WHERE id = $1`,
+    [runId],
+  );
+  return rows[0]?.batchId ?? null;
+}
+
 export async function failRun(databaseUrl: string, runId: string, error: string) {
   await poolFor(databaseUrl).query(
     "UPDATE runs SET status = 'failed', error = $2, finished_at = now() WHERE id = $1 AND status = 'running'",

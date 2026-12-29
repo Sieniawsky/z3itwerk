@@ -52,7 +52,10 @@ export async function loader(args: Args, deps?: AppDeps) {
   };
 }
 
-/** Marks this schedule as its week's Selected schedule, or saves a swap of two games' slots, or of two teams' places, as a new schedule made from this one. */
+/**
+ * Marks this schedule as its week's Selected schedule, or saves a swap of two games' slots, or of two teams' places,
+ * as a new schedule made from this one.
+ */
 export async function action(args: Args, deps?: AppDeps) {
   const resolved = deps ?? (await productionDeps());
   if (!(await readAuthenticated(args.request, resolved.sessionSecret))) return redirect("/login");
@@ -242,7 +245,11 @@ export default function ReviewPage() {
       {games && !backtestId ? (
         selection.runId === run.id ? (
           <Text as="p" mb="4">{`The selected schedule for week ${run.targetWeek}.`}</Text>
-        ) : !selection.locked && !league.past ? (
+        ) : selection.locked ? (
+          <Text as="p" color="gray" mb="4">
+            {`Week ${run.targetWeek} is finalized, so its selected schedule can no longer change.`}
+          </Text>
+        ) : !league.past ? (
           <Form method="post" className="panel-spaced">
             <input type="hidden" name="intent" value="select" />
             <Button type="submit">Mark as selected schedule</Button>

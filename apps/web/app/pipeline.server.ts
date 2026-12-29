@@ -159,19 +159,16 @@ async function launchBatch(deps: PipelineDeps, leagueId: string, week: number): 
   ];
   // Every Run is recorded before any starts, so the batch never looks finished while some are still to be added.
   const runIds: string[] = [];
-  for (const variation of variations) {
-    runIds.push(await createRun(deps.databaseUrl, league, snapshot.id, { ...defaults, ...variation }, rows[0].id));
+  try {
+    for (const variation of variations) {
+      runIds.push(await createRun(deps.databaseUrl, league, snapshot.id, { ...defaults, ...variation }, rows[0].id));
+    }
+  } catch (error) {
+    // Removes the partial batch with its Runs, so the re-run of the stopped week launches it whole.
+    await poolFor(deps.databaseUrl).query("DELETE FROM run_batches WHERE id = $1", [rows[0].id]);
+    throw error;
   }
   for (const runId of runIds) await deps.startRun(runId);
-}
-
-/** The Run batch a Run belongs to; null for one the scheduler started. */
-export async function batchOf(databaseUrl: string, runId: string): Promise<string | null> {
-  const { rows } = await poolFor(databaseUrl).query<{ batchId: string | null }>(
-    `SELECT batch_id::text AS "batchId" FROM runs WHERE id = $1`,
-    [runId],
-  );
-  return rows[0]?.batchId ?? null;
 }
 
 /**
@@ -182,8 +179,10 @@ export async function batchOf(databaseUrl: string, runId: string): Promise<strin
 export async function notifyBatches(deps: PipelineDeps, batchId?: string): Promise<void> {
   const pool = poolFor(deps.databaseUrl);
   const { rows: batches } = await pool.query<{ id: string; leagueId: string; week: number }>(
-    `SELECT id::text, league_id::text AS "leagueId", target_week AS week FROM run_batches
-     WHERE emailed_at IS NULL AND ($1::bigint IS NULL OR id = $1) ORDER BY id`,
+    `SELECT id::text, league_id::text AS "leagueId", target_week AS week FROM run_batches b
+     WHERE emailed_at IS NULL AND ($1::bigint IS NULL OR id = $1)
+       AND NOT EXISTS (SELECT 1 FROM selected_schedules WHERE league_id = b.league_id AND week = b.target_week)
+     ORDER BY id`,
     [batchId ?? null],
   );
   for (const batch of batches) {
