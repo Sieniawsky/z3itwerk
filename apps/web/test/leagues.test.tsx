@@ -1441,8 +1441,9 @@ describe("TUC weeks", () => {
       alphabetical = (result as { games: Games }).games;
       return result;
     });
-    const score = async () => scored();
-    expect((await reviewWith(leagueId, other, score)).tucWeek?.matchedRunId).toBe(matching);
+    let scorings = 0;
+    const score = async () => (scorings++, scored());
+    expect((await reviewWith(leagueId, other, score)).tucWeek).toMatchObject({ matchedRunId: matching, diverged: false });
 
     await syncWith(leagueId, withWeek2(alphabetical!));
     expect((await reviewWith(leagueId, matching, score)).tucWeek?.matchedRunId).toBe(other);
@@ -1450,10 +1451,28 @@ describe("TUC weeks", () => {
     const [first, second, ...rest] = alphabetical!;
     await syncWith(leagueId, withWeek2([{ ...first, teams: second.teams }, { ...second, teams: first.teams }, ...rest]));
     const diverged = await reviewWith(leagueId, matching, score);
-    expect(diverged.tucWeek).toMatchObject({ week: 2, matchedRunId: null });
+    expect(diverged.tucWeek).toMatchObject({ week: 2, matchedRunId: null, diverged: true });
+    // Each re-sync's snapshot is scored afresh.
+    expect(scorings).toBe(3);
 
     renderReview(diverged, leagueId, matching);
     expect(within((await screen.findByRole("heading", { name: "TUC week" })).closest("section")!).getByText(/Diverged/)).toBeInTheDocument();
+  });
+
+  it("labels nothing while the week has no stored schedule, and says the engine could not score it", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    const failed = await solvedWeek2(leagueId, () => {
+      throw new Error("No schedule found within 60 seconds.");
+    });
+    const shown = await reviewWith(leagueId, failed, async () => {
+      throw new Error("Engine timed out.");
+    });
+    expect(shown.tucWeek).toMatchObject({ matchedRunId: null, diverged: false, result: null, scoreError: "Engine timed out." });
+    renderReview(shown, leagueId, failed);
+    const tuc = (await screen.findByRole("heading", { name: "TUC week" })).closest("section")!;
+    expect(within(tuc).getByText(/No schedule for week 2 is stored yet/)).toBeInTheDocument();
+    expect(within(tuc).getByText(/could not score it\. Engine timed out\./)).toBeInTheDocument();
   });
 
   it("shows no TUC week for a week TUC has no games in", async () => {

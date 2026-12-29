@@ -341,7 +341,7 @@ export default function ReviewPage() {
             {tucWeek?.result ? (
               <Table.Row>
                 <Table.RowHeaderCell>
-                  TUC ({matched ? `matches ${scheduleName(matched)}` : "diverged"})
+                  TUC{matched ? ` (matches ${scheduleName(matched)})` : tucWeek.diverged ? " (diverged)" : ""}
                 </Table.RowHeaderCell>
                 <Table.Cell />
                 <Table.Cell className="meter">{tucWeek.result.score.value}</Table.Cell>
@@ -367,8 +367,10 @@ export default function ReviewPage() {
                 )}
                 .
               </>
-            ) : (
+            ) : tucWeek.diverged ? (
               <>Diverged: TUC's week {tucWeek.week} differs from every stored schedule.</>
+            ) : (
+              <>No schedule for week {tucWeek.week} is stored yet to compare with TUC's.</>
             )}
           </Text>
           {tucWeek.result ? (

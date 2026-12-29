@@ -268,8 +268,10 @@ export async function createEdit(
 
 export type TucWeek = {
   week: number;
-  /** The first stored Schedule for the week with exactly TUC's games; null when the week has Diverged. */
+  /** The first stored Schedule for the week with exactly TUC's games, if any. */
   matchedRunId: string | null;
+  /** Whether the week differs from every stored Schedule; false when none is stored yet. */
+  diverged: boolean;
   /** The engine's score of TUC's games; null, with the reason, when it could not score them. */
   result: ScoreResult | null;
   scoreError: string | null;
@@ -334,5 +336,5 @@ export async function tucWeek(
       scoreError = (error as Error).message;
     }
   }
-  return { week, matchedRunId, result, scoreError };
+  return { week, matchedRunId, diverged: schedules.length > 0 && !matchedRunId, result, scoreError };
 }
