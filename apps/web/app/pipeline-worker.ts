@@ -1,6 +1,6 @@
 import { sync } from "@z3itwerk/scraper";
 import { readSecret } from "./deps.server";
-import { type Email, checkLeagues } from "./monitor.server";
+import { type Email, checkLeagues } from "./pipeline.server";
 import { postgresUrl } from "./pool.server";
 import { type Linked as SyncLinked, parseCredentials } from "./sync-worker";
 
@@ -14,10 +14,12 @@ export async function handler(event: { leagueId?: unknown } | undefined): Promis
   const { Resource } = await import("sst/resource");
   const links = Resource as unknown as Linked;
   const leagueId = typeof event?.leagueId === "string" ? event.leagueId : undefined;
+  // Every email links to the app, so refuse to send any with a broken link.
+  if (!process.env.APP_URL) throw new Error("APP_URL is not configured");
   await checkLeagues(
     {
       databaseUrl: postgresUrl(links.Database),
-      appUrl: process.env.APP_URL ?? "",
+      appUrl: process.env.APP_URL,
       fetchLeague: async (leagueUrl) =>
         sync(leagueUrl, parseCredentials(await readSecret(process.env.TUC_CREDENTIALS_SECRET_ID))),
       sendEmail: (email) => sendEmail(links, email),

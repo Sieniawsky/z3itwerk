@@ -3,7 +3,7 @@ import { LoginRequired } from "@z3itwerk/scraper";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { prepareDatabase } from "../app/db.server";
 import { addLeague, markPast } from "../app/leagues.server";
-import { type Email, checkLeagues, pipelineStatus, rerunPipeline } from "../app/monitor.server";
+import { type Email, checkLeagues, pipelineStatus, rerunPipeline } from "../app/pipeline.server";
 import { poolFor } from "../app/pool.server";
 import { beginSync, runSync } from "../app/sync.server";
 
@@ -12,14 +12,14 @@ const leagueUrl = "https://www.tuc.org/zuluru/leagues/view?league=932";
 const appUrl = "https://scheduler.example";
 const dates = ["2026-11-23", "2026-11-30", "2026-12-07"];
 
-/** A 30-team league with three Weeks in TUC, of which the first `scored` have every score entered. */
-function tucLeague(scored: number, edit: (game: SyncedGame) => SyncedGame = (game) => game): SyncedLeague {
+/** A 30-team league with `weeks` Weeks in TUC, of which the first `scored` have every score entered. */
+function tucLeague(scored: number, edit: (game: SyncedGame) => SyncedGame = (game) => game, weeks = 3): SyncedLeague {
   const timeslots = ["19:00", "20:00", "21:00", "22:00", "23:00"];
   return {
     name: "2026 Fall Indoor Monday West",
     teams: Array.from({ length: 30 }, (_, index) => ({ tucId: 10700 + index, name: `Team ${index + 1}`, rating: 1500 })),
     fields: [{ tucId: 235, name: "LAM A" }],
-    games: [1, 2, 3].flatMap((week) =>
+    games: Array.from({ length: weeks }, (_, index) => index + 1).flatMap((week) =>
       Array.from({ length: 15 }, (_, index) =>
         edit({
           tucId: 55000 + week * 100 + index,
@@ -37,6 +37,11 @@ function tucLeague(scored: number, edit: (game: SyncedGame) => SyncedGame = (gam
 }
 
 let leagueId = "";
+
+async function manualSync(league: SyncedLeague) {
+  const syncId = (await beginSync(databaseUrl, leagueId))!;
+  await runSync(databaseUrl, syncId, async () => league);
+}
 let emails: Email[] = [];
 let fetched = 0;
 
@@ -77,8 +82,7 @@ beforeEach(async () => {
     past: false,
   }))!;
   // The scheduler's first, manual Sync: before week 1 is played.
-  const syncId = (await beginSync(databaseUrl, leagueId))!;
-  await runSync(databaseUrl, syncId, async () => tucLeague(0));
+  await manualSync(tucLeague(0));
 });
 
 describe("watching for a finalized week", () => {
@@ -116,6 +120,30 @@ describe("watching for a finalized week", () => {
 
     expect(fetched).toBe(2);
     expect(await pipelineStatus(databaseUrl, leagueId)).toMatchObject({ week: 2, status: "finalized" });
+  });
+
+  it("finds a week entered in TUC after the last sync, once its expected game night has passed", async () => {
+    await manualSync(tucLeague(0, undefined, 1));
+    await check("2026-11-24T06:00:00-05:00", tucLeague(1, undefined, 1));
+    await check("2026-11-30T21:00:00-05:00", tucLeague(1, undefined, 2));
+    expect(fetched).toBe(1);
+
+    await check("2026-12-01T06:00:00-05:00", tucLeague(2, undefined, 2));
+
+    expect(fetched).toBe(2);
+    expect(await pipelineStatus(databaseUrl, leagueId)).toMatchObject({ week: 2, status: "finalized" });
+  });
+
+  it("keeps syncing, but watches nothing new, while TUC has no next week", async () => {
+    await manualSync(tucLeague(0, undefined, 1));
+    await check("2026-11-24T06:00:00-05:00", tucLeague(1, undefined, 1));
+
+    await check("2026-12-01T06:00:00-05:00", tucLeague(1, undefined, 1));
+    await check("2026-12-01T09:00:00-05:00", tucLeague(1, undefined, 1));
+
+    expect(fetched).toBe(3);
+    expect(await pipelineStatus(databaseUrl, leagueId)).toMatchObject({ week: 1, status: "finalized" });
+    expect(emails).toEqual([]);
   });
 
   it("skips past leagues", async () => {
@@ -157,6 +185,19 @@ describe("issues", () => {
     expect(await pipelineStatus(databaseUrl, leagueId)).toMatchObject({ week: 2, status: "stopped" });
   });
 
+  it("still sees a corrected score that a manual sync captured between checks", async () => {
+    await check("2026-11-24T06:00:00-05:00", tucLeague(1));
+    const corrected = tucLeague(1, (game) =>
+      game.tucId === 55104 && game.result ? { ...game, result: { ...game.result, homeScore: 11 } } : game,
+    );
+    await manualSync(corrected);
+
+    await check("2026-12-01T06:00:00-05:00", corrected);
+
+    expect(emails).toHaveLength(1);
+    expect(emails[0]!.text).toContain("Team 9 v Team 10 in week 1");
+  });
+
   it("sends one email when TUC's data doesn't match the league, and stops", async () => {
     const short = tucLeague(1);
     short.games = short.games.filter((game) => game.tucId !== 55114);
@@ -189,6 +230,29 @@ describe("failures", () => {
 
     expect(emails).toHaveLength(1);
     expect(emails[0]!.text).toContain("The sync failed: TUC rejected the login");
+  });
+});
+
+describe("sending email", () => {
+  it("keeps watching when the email can't be sent, and emails at the next check", async () => {
+    const failure = new Error("TUC answered 503");
+    await checkLeagues({
+      databaseUrl,
+      appUrl,
+      now: new Date("2026-11-24T06:00:00-05:00"),
+      fetchLeague: async () => {
+        throw failure;
+      },
+      sendEmail: async () => {
+        throw new Error("SES is unavailable");
+      },
+    });
+    expect(await pipelineStatus(databaseUrl, leagueId)).toMatchObject({ week: 1, status: "watching" });
+
+    await check("2026-11-24T09:00:00-05:00", failure);
+
+    expect(emails).toHaveLength(1);
+    expect(await pipelineStatus(databaseUrl, leagueId)).toMatchObject({ status: "stopped" });
   });
 });
 

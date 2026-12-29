@@ -53,8 +53,8 @@ export async function productionDeps(): Promise<AppDeps> {
       );
     },
     startCheck: async (leagueId) => {
-      if (!process.env.MONITOR_FUNCTION_NAME) throw new Error("MONITOR_FUNCTION_NAME is not configured");
-      await invokeInBackground(process.env.MONITOR_FUNCTION_NAME, { leagueId });
+      if (!process.env.PIPELINE_WORKER_NAME) throw new Error("PIPELINE_WORKER_NAME is not configured");
+      await invokeInBackground(process.env.PIPELINE_WORKER_NAME, { leagueId });
     },
     score: async (request) => parseScoreResult(await callEngine(parseScoreRequest(request))),
   };

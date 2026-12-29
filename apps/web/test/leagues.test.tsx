@@ -21,7 +21,7 @@ import LeagueLayout, { loader as layout } from "../app/routes/league-layout";
 import GeneratePage, { action as generate, loader as generatePage } from "../app/routes/generate";
 import ReviewPage, { action as editSchedule, loader as review } from "../app/routes/review";
 import { executeRun } from "../app/runs.server";
-import { checkLeagues } from "../app/monitor.server";
+import { checkLeagues } from "../app/pipeline.server";
 
 const databaseUrl = "postgres://postgres:password@127.0.0.1:5432/z3itwerk";
 const sessionSecret = "test-session-secret-not-for-production";

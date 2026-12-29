@@ -1,0 +1,204 @@
+import { type SyncedLeague, isFinalized } from "@z3itwerk/scraper";
+import { poolFor } from "./pool.server";
+import { beginSync, latestSync, runSync } from "./sync.server";
+
+export type Email = { subject: string; text: string };
+
+export type PipelineStatus = "watching" | "finalized" | "stopped";
+
+export type Pipeline = { week: number; status: PipelineStatus; reason: string | null; updatedAt: Date };
+
+export type PipelineDeps = {
+  databaseUrl: string;
+  fetchLeague: (leagueUrl: string) => Promise<SyncedLeague>;
+  /** Emails the scheduler. */
+  sendEmail: (email: Email) => Promise<void>;
+  /** The web app's URL, linked from each email. */
+  appUrl: string;
+  now?: Date;
+};
+
+/** A league due a check: of the Week it watches, or of the Week it expects next. */
+type Due = { id: string; name: string; teamCount: number; week: number; watching: boolean };
+
+/**
+ * The scheduled check of the Automatic pipeline, for each Active league (in Toronto time):
+ * - while the Week just played is neither finalized nor stopped, it Syncs, then finalizes the Week, keeps watching it,
+ *   or stops it with one email for an issue or failure;
+ * - once a week has passed since the league's last game night in its latest Sync snapshot, it Syncs to find the next
+ *   Week, which the scheduler may have entered in TUC since, and watches that Week if its game night is over.
+ * Leagues never synced have no game night yet, so are skipped.
+ */
+export async function checkLeagues(deps: PipelineDeps, leagueId?: string): Promise<void> {
+  const today = torontoDate(deps.now ?? new Date());
+  const { rows } = await poolFor(deps.databaseUrl).query<Due>(
+    `SELECT l.id::text, s.league_name AS name, l.team_count AS "teamCount",
+       CASE WHEN p.status IS DISTINCT FROM 'watching' AND p.status IS NOT NULL THEN w.week + 1 ELSE w.week END AS week,
+       coalesce(p.status, 'watching') = 'watching' AS watching
+     FROM leagues l
+     JOIN sync_snapshots s ON s.id = (SELECT max(id) FROM sync_snapshots WHERE league_id = l.id)
+     JOIN LATERAL (SELECT week, date FROM snapshot_games
+                   WHERE snapshot_id = s.id AND date < $1::date ORDER BY week DESC LIMIT 1) w ON true
+     LEFT JOIN pipelines p ON p.league_id = l.id AND p.week = w.week
+     WHERE NOT l.past AND ($2::bigint IS NULL OR l.id = $2)
+       AND (coalesce(p.status, 'watching') = 'watching'
+         OR (w.date + 7 < $1::date AND w.week < l.season_length
+           AND NOT EXISTS (SELECT 1 FROM snapshot_games g WHERE g.snapshot_id = s.id AND g.week > w.week)))
+     ORDER BY l.id`,
+    [today, leagueId ?? null],
+  );
+  for (const league of rows) {
+    try {
+      await checkLeague(deps, league, today);
+    } catch (error) {
+      console.error(error);
+      await stop(deps, league, league.week, `The check crashed: ${(error as Error).message}`).catch(console.error);
+    }
+  }
+}
+
+async function checkLeague(deps: PipelineDeps, league: Due, today: string): Promise<void> {
+  const pool = poolFor(deps.databaseUrl);
+  if (league.watching) {
+    await pool.query(
+      "INSERT INTO pipelines (league_id, week, status) VALUES ($1, $2, 'watching') ON CONFLICT DO NOTHING",
+      [league.id, league.week],
+    );
+  }
+  const syncId = await beginSync(deps.databaseUrl, league.id);
+  if (!syncId) return; // a Sync is already running; the next check picks the week up
+  let synced: SyncedLeague | undefined;
+  await runSync(deps.databaseUrl, syncId, async (url) => (synced = await deps.fetchLeague(url)));
+  const sync = await latestSync(deps.databaseUrl, league.id);
+  if (sync?.id !== syncId || sync.status !== "succeeded" || !synced) {
+    return stop(deps, league, league.week, `The sync failed: ${sync?.error ?? "it did not finish."}`);
+  }
+
+  const played = synced.games.filter((game) => game.date < today);
+  const week = Math.max(0, ...played.map((game) => game.week));
+  if (week < league.week) return; // TUC has no later Week whose game night is over
+  const date = played.find((game) => game.week === week)!.date;
+  const watched = await pool.query(
+    `INSERT INTO pipelines (league_id, week, status) VALUES ($1, $2, 'watching')
+     ON CONFLICT (league_id, week) DO UPDATE SET updated_at = now() WHERE pipelines.status = 'watching'`,
+    [league.id, week],
+  );
+  if (watched.rowCount !== 1) return; // already finalized or stopped
+
+  const corrected = await correctedGames(deps.databaseUrl, league.id, week);
+  // The baseline of the next check's corrections, so a manual Sync in between hides none.
+  await pool.query(
+    `UPDATE pipelines SET snapshot_id = (SELECT max(id) FROM sync_snapshots WHERE league_id = $1)
+     WHERE league_id = $1 AND week = $2`,
+    [league.id, week],
+  );
+  if (corrected.length) {
+    return stop(deps, league, week, `A score changed in an earlier week: ${corrected.join(", ")}.`);
+  }
+  const mismatch = tucMismatch(synced, league.teamCount, week);
+  if (mismatch) return stop(deps, league, week, `TUC's data doesn't match what is expected: ${mismatch}.`);
+  if (isFinalized(synced.games, week)) {
+    await pool.query(
+      "UPDATE pipelines SET status = 'finalized', updated_at = now() WHERE league_id = $1 AND week = $2 AND status = 'watching'",
+      [league.id, week],
+    );
+    return;
+  }
+  // 48 hours after game night ends at midnight.
+  if (today >= addDays(date, 3)) {
+    const missing = synced.games.filter((game) => game.week === week && !game.result).length;
+    const games = missing === 1 ? "1 game" : `${missing} games`;
+    return stop(deps, league, week, `${games} in week ${week} ${missing === 1 ? "is" : "are"} still not entered, 48 hours after game night.`);
+  }
+}
+
+/**
+ * Games of Weeks before `week` whose score changed or was withdrawn since the Sync snapshot of the league's previous
+ * check (or, before its first, the previous snapshot).
+ */
+async function correctedGames(databaseUrl: string, leagueId: string, week: number): Promise<string[]> {
+  const { rows } = await poolFor(databaseUrl).query<{ game: string }>(
+    `SELECT format('%s v %s in week %s', h.name, a.name, c.week) AS game
+     FROM sync_snapshots s
+     JOIN snapshot_games c ON c.snapshot_id = s.id
+     JOIN snapshot_games p ON p.tuc_game_id = c.tuc_game_id AND p.snapshot_id = coalesce(
+       (SELECT max(snapshot_id) FROM pipelines WHERE league_id = $1 AND snapshot_id < s.id), s.previous_snapshot_id)
+     LEFT JOIN snapshot_teams h ON h.snapshot_id = s.id AND h.tuc_team_id = c.home_team_id
+     LEFT JOIN snapshot_teams a ON a.snapshot_id = s.id AND a.tuc_team_id = c.away_team_id
+     WHERE s.id = (SELECT max(id) FROM sync_snapshots WHERE league_id = $1) AND c.week < $2
+       AND p.home_score IS NOT NULL
+       AND (c.home_score, c.away_score, c.is_default) IS DISTINCT FROM (p.home_score, p.away_score, p.is_default)
+     ORDER BY c.week, c.tuc_game_id`,
+    [leagueId, week],
+  );
+  return rows.map((row) => row.game);
+}
+
+/** What in TUC's data for the Week differs from the league's configuration, or null when it matches. */
+function tucMismatch(synced: SyncedLeague, teamCount: number, week: number): string | null {
+  if (synced.teams.length !== teamCount) return `TUC lists ${synced.teams.length} teams, not ${teamCount}`;
+  const games = synced.games.filter((game) => game.week === week);
+  if (games.length !== teamCount / 2) return `week ${week} has ${games.length} games, not ${teamCount / 2}`;
+  const teams = new Set(games.flatMap((game) => [game.homeTeamId, game.awayTeamId]));
+  if (teams.size !== teamCount) return `not every team plays exactly once in week ${week}`;
+  return null;
+}
+
+/**
+ * Stops the Week's pipeline and emails why, once: a pipeline already stopped or finalized sends nothing. The stop
+ * commits only once the email is sent, so an email that fails leaves the Week watching for the next check to retry.
+ */
+async function stop(deps: PipelineDeps, league: Due, week: number, reason: string): Promise<void> {
+  const client = await poolFor(deps.databaseUrl).connect();
+  try {
+    await client.query("BEGIN");
+    const stopped = await client.query(
+      `INSERT INTO pipelines (league_id, week, status, reason) VALUES ($1, $2, 'stopped', $3)
+       ON CONFLICT (league_id, week) DO UPDATE SET status = 'stopped', reason = $3, updated_at = now()
+       WHERE pipelines.status = 'watching'`,
+      [league.id, week, reason],
+    );
+    if (stopped.rowCount === 1) {
+      await deps.sendEmail({
+        subject: `${league.name}: week ${week} stopped`,
+        text: `${reason}\n\nWeek ${week}'s pipeline is stopped until you re-run it from the league's overview:\n${deps.appUrl}/leagues/${league.id}\n`,
+      });
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/** The pipeline of the league's latest watched Week; null before the first scheduled check. */
+export async function pipelineStatus(databaseUrl: string, leagueId: string): Promise<Pipeline | null> {
+  const { rows } = await poolFor(databaseUrl).query<Pipeline>(
+    `SELECT week, status, reason, updated_at AS "updatedAt" FROM pipelines
+     WHERE league_id = $1 ORDER BY week DESC LIMIT 1`,
+    [leagueId],
+  );
+  return rows[0] ?? null;
+}
+
+/** Sets the league's stopped pipeline watching again; false when its latest pipeline isn't stopped. */
+export async function rerunPipeline(databaseUrl: string, leagueId: string): Promise<boolean> {
+  const { rowCount } = await poolFor(databaseUrl).query(
+    `UPDATE pipelines SET status = 'watching', reason = NULL, updated_at = now()
+     WHERE league_id = $1 AND status = 'stopped' AND week = (SELECT max(week) FROM pipelines WHERE league_id = $1)`,
+    [leagueId],
+  );
+  return rowCount === 1;
+}
+
+function torontoDate(at: Date): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Toronto" }).format(at); // YYYY-MM-DD
+}
+
+function addDays(date: string, days: number): string {
+  const day = new Date(`${date}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() + days);
+  return day.toISOString().slice(0, 10);
+}

@@ -11,7 +11,7 @@ import {
   saveDefaultWeights,
   savePlayoffPins,
 } from "../leagues.server";
-import { pipelineStatus, rerunPipeline } from "../monitor.server";
+import { pipelineStatus, rerunPipeline } from "../pipeline.server";
 import { ordinal } from "../ordinal";
 import { usePollWhile } from "../poll";
 import { latestSnapshot } from "../runs.server";

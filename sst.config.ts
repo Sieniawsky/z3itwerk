@@ -133,8 +133,8 @@ export default $config({
     const alertSender = new sst.Secret("AlertSender");
     const alertRecipient = new sst.Secret("AlertRecipient");
     const alerts = new sst.aws.Email("Alerts", { sender: alertSender.value });
-    // A fixed name, so the web app can invoke it for a re-run while the monitor links back to the web app's URL.
-    const monitorName = `${$app.name}-${$app.stage}-Monitor`;
+    // A fixed name, so the web app can invoke it for a re-run while it links back to the web app's URL.
+    const pipelineWorkerName = `${$app.name}-${$app.stage}-PipelineWorker`;
 
     const web = new sst.aws.React("Web", {
       path: "apps/web",
@@ -148,10 +148,10 @@ export default $config({
           resources: [adminPasswordHash.arn, sessionSecret.arn],
         },
         { actions: ["states:StartExecution"], resources: [backtest.arn] },
-        { actions: ["lambda:InvokeFunction"], resources: [`arn:aws:lambda:*:*:function:${monitorName}`] },
+        { actions: ["lambda:InvokeFunction"], resources: [`arn:aws:lambda:*:*:function:${pipelineWorkerName}`] },
       ],
       environment: {
-        MONITOR_FUNCTION_NAME: monitorName,
+        PIPELINE_WORKER_NAME: pipelineWorkerName,
         BACKTEST_STATE_MACHINE_ARN: backtest.arn,
         ADMIN_PASSWORD_SECRET_ID: adminPasswordHash.name,
         SESSION_SECRET_ID: sessionSecret.name,
@@ -159,9 +159,9 @@ export default $config({
       },
     });
 
-    const monitor = new sst.aws.Function("Monitor", {
-      name: monitorName,
-      handler: "apps/web/app/monitor-worker.handler",
+    const pipelineWorker = new sst.aws.Function("PipelineWorker", {
+      name: pipelineWorkerName,
+      handler: "apps/web/app/pipeline-worker.handler",
       runtime: "nodejs24.x",
       vpc,
       link: [database, alerts, alertRecipient],
@@ -172,9 +172,9 @@ export default $config({
       permissions: [{ actions: ["secretsmanager:GetSecretValue"], resources: [tucCredentials.arn] }],
       environment: { TUC_CREDENTIALS_SECRET_ID: tucCredentials.name, APP_URL: web.url },
     });
-    // Each league's checks are keyed to its game night by the monitor itself: it syncs only leagues whose Week just
+    // Each league's checks are keyed to its game night by the worker itself: it syncs only leagues whose Week just
     // played is over and not yet finalized or stopped.
-    new sst.aws.Cron("MonitorSchedule", { schedule: "rate(3 hours)", function: monitor.arn });
+    new sst.aws.Cron("PipelineSchedule", { schedule: "rate(3 hours)", function: pipelineWorker.arn });
 
     // Printed after each deploy and written to .sst/outputs.json.
     return { url: web.url };
