@@ -19,9 +19,12 @@ import radix from "@radix-ui/themes/styles.css?url";
 import { BusyLayer } from "./busy";
 import { defaultDisplay, DisplayContext, phosphors, readDisplay } from "./display";
 import stylesheet from "./app.css?url";
+import favicon from "./favicon.svg?url";
 
-export const links: LinksFunction = () =>
-  [radix, plexMono, plexMonoBold, vt323, stylesheet].map((href) => ({ rel: "stylesheet", href }));
+export const links: LinksFunction = () => [
+  { rel: "icon", type: "image/svg+xml", href: favicon },
+  ...[radix, plexMono, plexMonoBold, vt323, stylesheet].map((href) => ({ rel: "stylesheet", href })),
+];
 
 export function loader({ request }: { request: Request }) {
   return { display: readDisplay(request.headers.get("Cookie")) };
