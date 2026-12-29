@@ -1,5 +1,6 @@
 import { AlertDialog, Button, Callout, DataList, Flex, Grid, Heading, Link as Anchor, Table, Text, TextField } from "@radix-ui/themes";
-import { Form, data, redirect, useActionData, useLoaderData } from "react-router";
+import { Form, Link, data, redirect, useActionData, useLoaderData } from "react-router";
+import { suggestThreshold } from "../backtests.server";
 import { prepareDatabase } from "../db.server";
 import type { AppDeps } from "../deps.server";
 import { productionDeps } from "../deps.server";
@@ -8,8 +9,10 @@ import {
   leagueFields,
   markPast,
   parsePinsForm,
+  parseThresholdForm,
   saveDefaultWeights,
   savePlayoffPins,
+  saveScoreThreshold,
 } from "../leagues.server";
 import { pipelineStatus, rerunPipeline } from "../pipeline.server";
 import { ordinal } from "../ordinal";
@@ -34,6 +37,7 @@ export async function loader(args: Args, deps?: AppDeps) {
     latestSync: await latestSync(resolved.databaseUrl, league.id),
     snapshots: await snapshots(resolved.databaseUrl, league.id),
     pipeline: await pipelineStatus(resolved.databaseUrl, league.id),
+    suggestedThreshold: league.past ? null : await suggestThreshold(resolved.databaseUrl, league.id),
   };
 }
 
@@ -56,9 +60,13 @@ export async function action(args: Args, deps?: AppDeps) {
     await resolved.startCheck(league.id);
     return { rerun: true };
   }
-  if (intent === "savePins" || intent === "saveWeights") {
+  if (intent === "savePins" || intent === "saveWeights" || intent === "saveThreshold") {
     if (league.past) return data({ error: "A past league is read-only." }, { status: 409 });
-    if (intent === "savePins") {
+    if (intent === "saveThreshold") {
+      const threshold = parseThresholdForm(form);
+      if ("error" in threshold) return data(threshold, { status: 400 });
+      await saveScoreThreshold(resolved.databaseUrl, league.id, threshold.scoreThreshold);
+    } else if (intent === "savePins") {
       const fields = (await leagueFields(resolved.databaseUrl, league.id)).map((field) => field.name);
       const pins = parsePinsForm(form, league, fields);
       if ("error" in pins) return data(pins, { status: 400 });
@@ -113,7 +121,7 @@ function describeDiff(diff: SnapshotDiff): string {
 }
 
 export default function LeaguePage() {
-  const { league, fields, latestSync, snapshots, pipeline } = useLoaderData<typeof loader>();
+  const { league, fields, latestSync, snapshots, pipeline, suggestedThreshold } = useLoaderData<typeof loader>();
   const fieldNames = fields.map((field) => field.name);
   const result = useActionData<typeof action>();
   const running = latestSync?.status === "running";
@@ -231,6 +239,53 @@ export default function LeaguePage() {
                 </Button>
               </Form>
             ) : null}
+          </Panel>
+        )}
+
+        {league.past ? null : (
+          <Panel title="Score threshold">
+            <Text as="p" size="2" color="gray">
+              The run batch email flags a best schedule score below it.
+            </Text>
+            <Form method="post">
+              <input type="hidden" name="intent" value="saveThreshold" />
+              {/* key: a save remounts the input with the stored value. */}
+              <Flex gap="3" align="center" mt="2" key={league.scoreThreshold ?? ""}>
+                <TextField.Root
+                  type="number"
+                  name="scoreThreshold"
+                  aria-label="Score threshold"
+                  min={0}
+                  max={100}
+                  step="any"
+                  placeholder="None"
+                  defaultValue={league.scoreThreshold ?? ""}
+                />
+                <Button type="submit">Save threshold</Button>
+              </Flex>
+            </Form>
+            {suggestedThreshold ? (
+              <Form method="post">
+                <input type="hidden" name="intent" value="saveThreshold" />
+                <input type="hidden" name="scoreThreshold" value={suggestedThreshold.value} />
+                <Flex gap="3" align="center" mt="3">
+                  <Text size="2">
+                    Suggested: {suggestedThreshold.value.toFixed(1)}, from{" "}
+                    <Link to={`/leagues/${suggestedThreshold.leagueId}/backtests/${suggestedThreshold.backtestId}`}>
+                      Backtest {suggestedThreshold.backtestId}
+                    </Link>{" "}
+                    of {suggestedThreshold.leagueName ?? "a past league"}.
+                  </Text>
+                  <Button type="submit" variant="soft">
+                    Accept {suggestedThreshold.value.toFixed(1)}
+                  </Button>
+                </Flex>
+              </Form>
+            ) : (
+              <Text as="p" size="2" color="gray" mt="3">
+                No suggestion yet: backtest a past league at the same night and venue.
+              </Text>
+            )}
           </Panel>
         )}
 

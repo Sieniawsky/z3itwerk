@@ -1981,11 +1981,14 @@ describe("backtests", () => {
     expect(row("rematchGames")).toMatchObject({ seeds: { mean: 90 }, real: 15 });
     // The last 6 teams play every 11pm game.
     expect(row("elevenPmSpread")).toMatchObject({ seeds: { mean: 7 }, real: 2 });
+    // The 25th percentile of the 14 weekly scores: seven 60s, then seven 80s.
+    expect(shown.suggestedThreshold).toBe(60);
 
     const Stub = createRoutesStub([{ path: "/leagues/:leagueId/backtests/:backtestId", Component: BacktestPage, loader: () => shown }]);
     render(<Stub initialEntries={[`/leagues/${leagueId}/backtests/${backtestId}`]} />);
     const report = await screen.findByRole("table", { name: `Backtest ${backtestId} compared with the real season` });
     expect(within(report).getByRole("row", { name: /Blowout rate/ })).toHaveTextContent("100.0%± 0.0% (100.0%–100.0%)0.0%");
+    expect(screen.getByText(/Suggested score threshold: 60\.0/)).toBeInTheDocument();
     const seeds = screen.getByRole("table", { name: `Seeds of backtest ${backtestId}` });
     expect(within(seeds).getByRole("row", { name: /Seed 3/ })).toHaveTextContent("Running (0 of 7)");
     expect(within(seeds).getByRole("link", { name: "Seed 2 week 7" })).toHaveAttribute(
@@ -2094,5 +2097,80 @@ describe("backtests", () => {
     expect(screen.getByRole("row", { name: new RegExp(`Backtest ${started[0]![0]}`) })).toHaveTextContent("7 of 14");
     expect(screen.getByRole("textbox", { name: "K-factor" })).toHaveValue("16.9");
     expect(screen.getByRole("textbox", { name: "Seeds" })).toHaveValue("5");
+  });
+});
+
+describe("the score threshold", () => {
+  /** A finished one-seed backtest of the league whose every week scores the given value. */
+  async function backtestScoring(leagueId: string, value: number): Promise<string> {
+    const backtestId = (await createBacktest(databaseUrl, (await findLeague(databaseUrl, leagueId))!, undefined, 1))!;
+    const engine = {
+      solve: async (problem: SolveProblem) => pairInOrder(problem, value),
+      simulate: async (request: SimulateRequest): Promise<SimulateResult> => ({
+        schemaVersion: "3",
+        results: request.games.map((game) => ({ ...game, margin: 3 })),
+        teams: request.teams,
+      }),
+    };
+    for (let step = 0; step < 20 && !(await executeBacktestWeek(databaseUrl, backtestId, 1, engine)).done; step++);
+    return backtestId;
+  }
+
+  /** The league played a day later in the week. */
+  function nextNight(league: SyncedLeague): SyncedLeague {
+    return { ...league, games: league.games.map((game) => ({ ...game, date: game.date.replace(/-(\d\d)$/, (_, day) => `-${Number(day) + 1}`) })) };
+  }
+
+  /** The league at another venue. */
+  function elsewhere(league: SyncedLeague): SyncedLeague {
+    const rename = (name: string) => name.replace("LAM", "Hangar");
+    return {
+      ...league,
+      fields: league.fields.map((field) => ({ ...field, name: rename(field.name) })),
+      games: league.games.map((game) => ({ ...game, field: rename(game.field) })),
+    };
+  }
+
+  it("suggests it from the latest backtest of a past league at the same night and venue, and stores it only when accepted or edited", async () => {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    expect((await dashboardOf(leagueId)).suggestedThreshold).toBeNull();
+
+    const sameSlot = await newLeague({ past: "on", tucUrl: eastUrl });
+    await syncWith(sameSlot, eastLeague());
+    await backtestScoring(sameSlot, 60);
+    const latest = await backtestScoring(sameSlot, 70);
+    const tuesday = await newLeague({ past: "on", tucUrl: "https://www.tuc.org/zuluru/leagues/view?league=934" });
+    await syncWith(tuesday, nextNight(tucLeague()));
+    await backtestScoring(tuesday, 90);
+    const hangar = await newLeague({ past: "on", tucUrl: "https://www.tuc.org/zuluru/leagues/view?league=935" });
+    await syncWith(hangar, elsewhere(tucLeague()));
+    await backtestScoring(hangar, 95);
+
+    const shown = await dashboardOf(leagueId);
+    expect(shown.league.scoreThreshold).toBeNull();
+    expect(shown.suggestedThreshold).toEqual({ value: 70, backtestId: latest, leagueId: sameSlot, leagueName: "2026 Fall Indoor Tuesday East" });
+    renderDashboard(shown, leagueId);
+    expect(await screen.findByText(/Suggested: 70\.0/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: `Backtest ${latest}` })).toHaveAttribute("href", `/leagues/${sameSlot}/backtests/${latest}`);
+    expect(screen.getByRole("button", { name: "Accept 70.0" })).toBeInTheDocument();
+    cleanup();
+
+    await editLeague(leagueId, "saveThreshold", { scoreThreshold: "70" });
+    expect((await dashboardOf(leagueId)).league.scoreThreshold).toBe(70);
+    // A newer backtest changes the suggestion but never the stored threshold.
+    await backtestScoring(sameSlot, 50);
+    expect(await dashboardOf(leagueId)).toMatchObject({ league: { scoreThreshold: 70 }, suggestedThreshold: { value: 50 } });
+    // A backtest still running suggests nothing yet.
+    await createBacktest(databaseUrl, (await findLeague(databaseUrl, sameSlot))!);
+    expect((await dashboardOf(leagueId)).suggestedThreshold).toMatchObject({ value: 50 });
+
+    await editLeague(leagueId, "saveThreshold", { scoreThreshold: "72.5" });
+    expect((await dashboardOf(leagueId)).league.scoreThreshold).toBe(72.5);
+    expect(refusal(await editLeague(leagueId, "saveThreshold", { scoreThreshold: "high" })).data).toEqual({
+      error: "The score threshold must be a number from 0 to 100, or blank for none.",
+    });
+    await editLeague(leagueId, "saveThreshold", { scoreThreshold: "" });
+    expect((await dashboardOf(leagueId)).league.scoreThreshold).toBeNull();
   });
 });

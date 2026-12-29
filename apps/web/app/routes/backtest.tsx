@@ -31,7 +31,7 @@ function format(metric: BacktestReport["rows"][number]["metric"], value: number 
 }
 
 export default function BacktestPage() {
-  const { league, backtest, seedsCounted, rows } = useLoaderData<typeof loader>();
+  const { league, backtest, seedsCounted, rows, suggestedThreshold } = useLoaderData<typeof loader>();
   usePollWhile(backtest.status === "running");
   return (
     <>
@@ -117,6 +117,12 @@ export default function BacktestPage() {
                 ))}
               </Table.Body>
             </Table.Root>
+            {suggestedThreshold === null ? null : (
+              <Text as="p" size="2" mt="3">
+                Suggested score threshold: {suggestedThreshold.toFixed(1)}, the 25th percentile of the weekly schedule
+                scores. Accept it in an active league's settings at the same night and venue.
+              </Text>
+            )}
           </>
         ) : (
           <Callout.Root color="gray">
