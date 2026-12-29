@@ -74,6 +74,8 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await poolFor(databaseUrl).query("TRUNCATE leagues CASCADE");
+  // Each test's syncs cross id 99 to 100, so a newest-sync lookup that sorts ids as text fails here.
+  await poolFor(databaseUrl).query("SELECT setval('syncs_id_seq', 98)");
   emails = [];
   fetched = 0;
   started = [];

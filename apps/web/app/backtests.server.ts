@@ -218,7 +218,7 @@ export async function listBacktests(databaseUrl: string, leagueId: string): Prom
           'weeks', (SELECT count(*)::int FROM backtest_weeks w WHERE w.backtest_id = s.backtest_id AND w.seed = s.seed))
           ORDER BY s.seed)
         FROM backtest_seeds s WHERE s.backtest_id = b.id) AS seeds
-     FROM backtests b WHERE league_id = $1 ORDER BY id DESC`,
+     FROM backtests b WHERE league_id = $1 ORDER BY b.id DESC`,
     [leagueId],
   );
   return rows.map((row) => ({ ...row, status: overallStatus(row.seeds) }));

@@ -182,7 +182,7 @@ export async function notifyBatches(deps: PipelineDeps, batchId?: string): Promi
     `SELECT id::text, league_id::text AS "leagueId", target_week AS week FROM run_batches b
      WHERE emailed_at IS NULL AND ($1::bigint IS NULL OR id = $1)
        AND NOT EXISTS (SELECT 1 FROM selected_schedules WHERE league_id = b.league_id AND week = b.target_week)
-     ORDER BY id`,
+     ORDER BY b.id`,
     [batchId ?? null],
   );
   for (const batch of batches) {
@@ -201,7 +201,7 @@ export async function notifyBatches(deps: PipelineDeps, batchId?: string): Promi
         const league = (await findLeague(deps.databaseUrl, batch.leagueId))!;
         const { rows: runs } = await client.query<BatchRun>(
           `SELECT id::text, status, (result->'score'->>'value')::float AS score, result->'rules' AS rules, error
-           FROM runs WHERE batch_id = $1 ORDER BY id`,
+           FROM runs WHERE batch_id = $1 ORDER BY runs.id`,
           [batch.id],
         );
         await deps.sendEmail(batchEmail(deps.appUrl, league, batch.week, runs));

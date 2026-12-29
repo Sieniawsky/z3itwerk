@@ -46,7 +46,7 @@ export async function fairness(
   const pool = poolFor(databaseUrl);
   const latest = await pool.query<{ id: string; leagueName: string }>(
     `SELECT id::text, league_name AS "leagueName" FROM sync_snapshots
-     WHERE league_id = $1 ORDER BY id DESC LIMIT 1`,
+     WHERE league_id = $1 ORDER BY sync_snapshots.id DESC LIMIT 1`,
     [leagueId],
   );
   const snapshot = latest.rows[0];

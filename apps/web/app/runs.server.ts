@@ -249,7 +249,7 @@ const summaryColumns = `id::text, target_week AS "targetWeek", status, started_a
 export async function listRuns(databaseUrl: string, leagueId: string): Promise<RunSummary[]> {
   await failStaleRuns(databaseUrl, leagueId);
   const { rows } = await poolFor(databaseUrl).query<RunSummary>(
-    `SELECT ${summaryColumns} FROM runs WHERE league_id = $1 ORDER BY id DESC`,
+    `SELECT ${summaryColumns} FROM runs WHERE league_id = $1 ORDER BY runs.id DESC`,
     [leagueId],
   );
   return rows;
@@ -264,7 +264,7 @@ export type WeekRun = RunSummary & { score: ScheduleScore | null; brokenRules: s
 export async function listWeekRuns(databaseUrl: string, leagueId: string, targetWeek: number): Promise<WeekRun[]> {
   const { rows } = await poolFor(databaseUrl).query<WeekRun>(
     `SELECT ${summaryColumns}, result->'score' AS score, result->'brokenRules' AS "brokenRules"
-     FROM runs WHERE league_id = $1 AND target_week = $2 ORDER BY id`,
+     FROM runs WHERE league_id = $1 AND target_week = $2 ORDER BY runs.id`,
     [leagueId, targetWeek],
   );
   return rows;
@@ -372,7 +372,7 @@ export async function tucWeek(
   if (!games.length) return null;
   const { rows: schedules } = await pool.query<{ id: string; games: Game[] }>(
     `SELECT id::text, result->'games' AS games FROM runs
-     WHERE league_id = $1 AND target_week = $2 AND result ? 'games' ORDER BY id`,
+     WHERE league_id = $1 AND target_week = $2 AND result ? 'games' ORDER BY runs.id`,
     [league.id, week],
   );
   const key = (list: Game[]) =>

@@ -94,7 +94,7 @@ export async function addLeague(databaseUrl: string, config: LeagueConfig): Prom
 }
 
 export async function listLeagues(databaseUrl: string): Promise<League[]> {
-  const { rows } = await poolFor(databaseUrl).query<League>(`SELECT ${columns} FROM leagues ORDER BY id`);
+  const { rows } = await poolFor(databaseUrl).query<League>(`SELECT ${columns} FROM leagues ORDER BY leagues.id`);
   return rows;
 }
 
