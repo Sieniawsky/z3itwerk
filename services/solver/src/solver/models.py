@@ -493,7 +493,7 @@ class SolveProblem(BaseModel):
     playoffPins: Annotated[
         list[PlayoffPin] | None,
         Field(
-            description="The League's Playoff pins: each fixes the Fixed matchup with its placement to one Slot."
+            description="The League's Playoff pins, present only when the Target week is the final Playoff week: each fixes the Fixed matchup with its placement to one Slot."
         ),
     ] = None
     fixedMatchups: Annotated[
@@ -517,7 +517,7 @@ class ScheduleResult(BaseModel):
     swaps: Annotated[
         list[Swap] | None,
         Field(
-            description="A Playoff run's Swaps, in order, that turn TUC's week into this schedule. Empty when no swap improves the Schedule score."
+            description="A Playoff run's Swaps, in order, that turn TUC's week into this schedule. Empty when TUC's week keeps the pins and no swap improves the objective."
         ),
     ] = None
     scoreChange: Annotated[

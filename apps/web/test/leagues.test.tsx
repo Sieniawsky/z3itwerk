@@ -966,13 +966,13 @@ describe("generating a schedule", () => {
 });
 
 describe("playoff runs", () => {
-  /** A 4-week season: week 1 is the Regular season, and TUC's week 2 is a populated Playoff week of placement games. */
+  /** A 4-week season: week 1 is the Regular season, and TUC's week 4, the final Playoff week, is populated with placement games. */
   async function playoffLeague() {
     const leagueId = await newLeague({ seasonLength: "4" });
     const league = tucLeague();
     await syncWith(leagueId, {
       ...league,
-      games: league.games.map((game, index) => (game.week === 2 ? { ...game, label: `${2 * (index - 15) + 1}${index === 15 ? "st" : index === 16 ? "rd" : "th"}` } : game)),
+      games: league.games.map((game, index) => (game.week === 2 ? { ...game, week: 4, label: `${2 * (index - 15) + 1}${index === 15 ? "st" : index === 16 ? "rd" : "th"}` } : game)),
     });
     return leagueId;
   }
@@ -982,7 +982,7 @@ describe("playoff runs", () => {
     await saveConstraint(leagueId, { type: "rematchBan", weeks: "2", week: "1", restOfSeason: "on" });
     await saveConstraint(leagueId, { type: "unavailable", teamA: "Team 3", timeslot: ["23:00"], week: "1", restOfSeason: "on" });
 
-    const runId = await startedRun(leagueId, { targetWeek: "2" });
+    const runId = await startedRun(leagueId, { targetWeek: "4" });
 
     const { problem } = (await runOf(leagueId, runId)).run;
     expect(problem.fixedMatchups).toHaveLength(15);
@@ -1009,7 +1009,7 @@ describe("playoff runs", () => {
 
   async function reviewedPlayoffRun(swaps: Array<[string, string]>, scoreChange: number) {
     const leagueId = await playoffLeague();
-    const runId = await startedRun(leagueId, { targetWeek: "2" });
+    const runId = await startedRun(leagueId, { targetWeek: "4" });
     await executeRun(databaseUrl, runId, async (problem) => {
       const result = pairInOrder(problem);
       const game = (teams: string) => problem.fixedMatchups!.find((g) => g.teams.join(" vs ") === teams)!;
@@ -1027,6 +1027,8 @@ describe("playoff runs", () => {
       "Swap Team 1 vs Team 2 (19:00, LAM A) with Team 29 vs Team 30 (23:00, LAM C)",
     ]);
     expect(screen.getByText("Schedule score +4.5 against TUC's week.")).toBeInTheDocument();
+    const tuc = screen.getByRole("table", { name: "TUC's week, before the swaps" });
+    expect(within(tuc).getByRole("cell", { name: "Team 1 vs Team 2" })).toBeInTheDocument();
   });
 
   it("says no swaps needed when the run keeps TUC's week", async () => {

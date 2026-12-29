@@ -107,7 +107,7 @@ export interface SolveProblem {
   constraints: ManualConstraint[];
   weights: Weights;
   /**
-   * The League's Playoff pins: each fixes the Fixed matchup with its placement to one Slot.
+   * The League's Playoff pins, present only when the Target week is the final Playoff week: each fixes the Fixed matchup with its placement to one Slot.
    */
   playoffPins?: PlayoffPin[];
   /**
@@ -323,7 +323,7 @@ export interface ScheduleResult {
   score: ScheduleScore;
   diagnostics: Diagnostics;
   /**
-   * A Playoff run's Swaps, in order, that turn TUC's week into this schedule. Empty when no swap improves the Schedule score.
+   * A Playoff run's Swaps, in order, that turn TUC's week into this schedule. Empty when TUC's week keeps the pins and no swap improves the objective.
    */
   swaps?: Swap[];
   /**

@@ -126,6 +126,34 @@ function DiagnosticsTable({ diagnostics, caption = "Diagnostics" }: { diagnostic
   );
 }
 
+/** A week's games as a field by timeslot grid. */
+function ScheduleGrid({ problem, games, caption }: { problem: Run["problem"]; games: Game[]; caption: string }) {
+  return (
+    <Table.Root size="1" className="grid-table">
+      <caption>{caption}</caption>
+      <Table.Header>
+        <Table.Row>
+          <Table.ColumnHeaderCell>Time</Table.ColumnHeaderCell>
+          {problem.fields.map((field) => (
+            <Table.ColumnHeaderCell key={field}>{field}</Table.ColumnHeaderCell>
+          ))}
+        </Table.Row>
+      </Table.Header>
+      <Table.Body>
+        {problem.timeslots.map((timeslot) => (
+          <Table.Row key={timeslot}>
+            <Table.RowHeaderCell>{timeslot}</Table.RowHeaderCell>
+            {problem.fields.map((field) => {
+              const game = games.find((game) => game.field === field && game.timeslot === timeslot);
+              return <Table.Cell key={field}>{game ? `${game.teams[0]} vs ${game.teams[1]}` : ""}</Table.Cell>;
+            })}
+          </Table.Row>
+        ))}
+      </Table.Body>
+    </Table.Root>
+  );
+}
+
 export default function ReviewPage() {
   const { league, run, backtestId, seed, weekRuns, tucWeek } = useLoaderData<typeof loader>();
   const matched = weekRuns.find((other) => other.id === tucWeek?.matchedRunId);
@@ -229,33 +257,15 @@ export default function ReviewPage() {
 
       {games ? (
         <Panel title="Schedule" className="panel-spaced">
-          <Table.Root size="1" className="grid-table">
-            <caption>Field by timeslot</caption>
-            <Table.Header>
-              <Table.Row>
-                <Table.ColumnHeaderCell>Time</Table.ColumnHeaderCell>
-                {problem.fields.map((field) => (
-                  <Table.ColumnHeaderCell key={field}>{field}</Table.ColumnHeaderCell>
-                ))}
-              </Table.Row>
-            </Table.Header>
-            <Table.Body>
-              {problem.timeslots.map((timeslot) => (
-                <Table.Row key={timeslot}>
-                  <Table.RowHeaderCell>{timeslot}</Table.RowHeaderCell>
-                  {problem.fields.map((field) => {
-                    const game = games.find((game) => game.field === field && game.timeslot === timeslot);
-                    return <Table.Cell key={field}>{game ? `${game.teams[0]} vs ${game.teams[1]}` : ""}</Table.Cell>;
-                  })}
-                </Table.Row>
-              ))}
-            </Table.Body>
-          </Table.Root>
+          <ScheduleGrid problem={problem} games={games} caption="Field by timeslot" />
         </Panel>
       ) : null}
 
       {result && "swaps" in result && result.swaps ? (
         <Panel title="Swaps" className="panel-spaced">
+          {problem.fixedMatchups ? (
+            <ScheduleGrid problem={problem} games={problem.fixedMatchups} caption="TUC's week, before the swaps" />
+          ) : null}
           {result.swaps.length ? (
             <ol aria-label="Swaps">
               {result.swaps.map((swap, index) => {

@@ -191,7 +191,8 @@ export async function buildProblem(
           const placement = /^(\d+)(st|nd|rd|th)$/.exec(game.label ?? "")?.[1];
           return { field: game.field, timeslot: game.timeslot, teams: teamsOf(game), ...(placement && { placement: Number(placement) }) };
         }),
-      playoffPins: league.playoffPins,
+      // Playoff pins hold in the final Playoff week only.
+      ...(settings.targetWeek === league.seasonLength && { playoffPins: league.playoffPins }),
     }),
     weights: settings.weights,
     settings: { timeLimitSeconds: settings.timeLimitSeconds, seed, singleThread: settings.singleThread },
