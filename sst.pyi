@@ -7,6 +7,12 @@ class Resource:
     class App:
         name: str
         stage: str
+    class Backtest:
+        arn: str
+        type: str
+    class BacktestWorker:
+        name: str
+        type: str
     class Database:
         clusterArn: str
         database: str
