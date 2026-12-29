@@ -57,3 +57,13 @@ export function spread(values: number[]): Spread | null {
     max: Math.max(...values),
   };
 }
+
+/** The p-th percentile (0–100), interpolating linearly between the closest ranks; null for no values. */
+export function percentile(values: number[], p: number): number | null {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const rank = (p / 100) * (sorted.length - 1);
+  const below = Math.floor(rank);
+  const above = Math.min(below + 1, sorted.length - 1);
+  return sorted[below]! + (sorted[above]! - sorted[below]!) * (rank - below);
+}

@@ -12,7 +12,7 @@ import {
   type SolveResult,
 } from "@z3itwerk/schema";
 import { defaultKFactor, defaultSeeds, fitBacktest, maxSeeds, type BacktestFit, type FitGame } from "./backtest-fit";
-import { metrics, seasonMetrics, spread, type Metric, type SeasonWeek, type Spread } from "./backtest-report";
+import { metrics, percentile, seasonMetrics, spread, type Metric, type SeasonWeek, type Spread } from "./backtest-report";
 import type { League } from "./leagues.server";
 import { poolFor } from "./pool.server";
 import { buildProblem, defaultTimeLimitSeconds, latestSnapshot, playoffWeeks, tucWeek, type Run } from "./runs.server";
@@ -276,7 +276,12 @@ export type BacktestReport = {
   /** Succeeded Seeds, which the report covers; failed and running seeds are left out. */
   seedsCounted: number;
   rows: Array<{ metric: Metric | "weeklyScore"; label: string; seeds: Spread | null; real: number | null }>;
+  /** The score threshold this backtest suggests: the 25th percentile of its weekly Schedule scores; null without any. */
+  suggestedThreshold: number | null;
 };
+
+/** The percentile of a backtest's weekly Schedule scores that it suggests as the league's score threshold. */
+const thresholdPercentile = 25;
 
 /**
  * Each metric's mean and spread across the Backtest's succeeded Seeds, next to the real TUC Regular season's value from
@@ -302,6 +307,7 @@ export async function backtestReport(
   for (const row of rows) {
     seasons.set(row.seed, [...(seasons.get(row.seed) ?? []), { score: row.result.score, games: row.simulated.results }]);
   }
+  const weeklyScores = rows.map((row) => row.result.score.value);
   const simulated = [...seasons.values()].map((weeks) => seasonMetrics(weeks, league.blowoutThreshold));
   const real = seasonMetrics(await realSeason(databaseUrl, league, score), league.blowoutThreshold);
   return {
@@ -317,10 +323,11 @@ export async function backtestReport(
       {
         metric: "weeklyScore" as const,
         label: "Weekly schedule score",
-        seeds: spread(rows.map((row) => row.result.score.value)),
+        seeds: spread(weeklyScores),
         real: real.scheduleScore,
       },
     ],
+    suggestedThreshold: percentile(weeklyScores, thresholdPercentile),
   };
 }
 
@@ -348,4 +355,43 @@ async function realSeason(
       games: games.filter((game) => game.week === week && !game.cancelled),
     })),
   );
+}
+
+export type SuggestedThreshold = { value: number; backtestId: string; leagueId: string; leagueName: string | null };
+
+/**
+ * The score threshold suggested for an Active league: the 25th percentile of weekly Schedule scores across the
+ * succeeded Seeds of the latest finished Backtest of a Past league at the same night (weekday of play) and venue (a Field
+ * in common). Null without one.
+ */
+export async function suggestThreshold(databaseUrl: string, leagueId: string): Promise<SuggestedThreshold | null> {
+  const pool = poolFor(databaseUrl);
+  const { rows } = await pool.query<Omit<SuggestedThreshold, "value">>(
+    `WITH mine AS (SELECT max(id) AS id FROM sync_snapshots WHERE league_id = $1)
+     SELECT b.id::text AS "backtestId", b.league_id::text AS "leagueId",
+       (SELECT league_name FROM sync_snapshots WHERE id = b.snapshot_id) AS "leagueName"
+     FROM backtests b JOIN leagues l ON l.id = b.league_id AND l.past, mine
+     -- Finished, so the suggestion doesn't move as each seed of a running backtest finishes.
+     WHERE NOT EXISTS (SELECT 1 FROM backtest_seeds s WHERE s.backtest_id = b.id AND s.status = 'running')
+       AND EXISTS (SELECT 1 FROM backtest_seeds s WHERE s.backtest_id = b.id AND s.status = 'succeeded')
+       AND EXISTS (
+         SELECT 1 FROM snapshot_games theirs JOIN snapshot_games ours
+           ON extract(isodow FROM ours.date) = extract(isodow FROM theirs.date)
+         WHERE theirs.snapshot_id = b.snapshot_id AND ours.snapshot_id = mine.id)
+       AND EXISTS (
+         SELECT 1 FROM snapshot_fields theirs JOIN snapshot_fields ours ON ours.name = theirs.name
+         WHERE theirs.snapshot_id = b.snapshot_id AND ours.snapshot_id = mine.id)
+     ORDER BY b.id DESC LIMIT 1`,
+    [leagueId],
+  );
+  const source = rows[0];
+  if (!source) return null;
+  const { rows: scores } = await pool.query<{ value: number }>(
+    `SELECT (w.result->'score'->>'value')::float AS value FROM backtest_weeks w
+     JOIN backtest_seeds s ON s.backtest_id = w.backtest_id AND s.seed = w.seed
+     WHERE w.backtest_id = $1 AND s.status = 'succeeded'`,
+    [source.backtestId],
+  );
+  // A succeeded seed has every Regular season week stored, so there are scores.
+  return { ...source, value: percentile(scores.map((score) => score.value), thresholdPercentile)! };
 }

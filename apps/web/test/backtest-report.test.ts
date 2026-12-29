@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { seasonMetrics, spread } from "../app/backtest-report";
+import { percentile, seasonMetrics, spread } from "../app/backtest-report";
 
 const score = (value: number, lateBalance = 100) => ({
   value,
@@ -53,5 +53,16 @@ describe("spread", () => {
     expect(spread([2, 4, 4, 4, 5, 5, 7, 9])).toEqual({ mean: 5, sd: expect.closeTo(2.138, 3), min: 2, max: 9 });
     expect(spread([3])).toEqual({ mean: 3, sd: 0, min: 3, max: 3 });
     expect(spread([])).toBeNull();
+  });
+});
+
+describe("percentile", () => {
+  it("interpolates between the closest ranks, in any order", () => {
+    // Ranks 0..4: the 25th percentile sits at rank 1, the 10th 40% of the way from rank 0 to rank 1.
+    expect(percentile([50, 10, 40, 20, 30], 25)).toBe(20);
+    expect(percentile([50, 10, 40, 20, 30], 10)).toBeCloseTo(14, 10);
+    expect(percentile([60, 80], 25)).toBe(65);
+    expect(percentile([7], 25)).toBe(7);
+    expect(percentile([], 25)).toBeNull();
   });
 });

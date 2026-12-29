@@ -161,3 +161,19 @@ export async function savePlayoffPins(databaseUrl: string, id: string, pins: Pla
 export async function saveDefaultWeights(databaseUrl: string, id: string, weights: Weights): Promise<void> {
   await poolFor(databaseUrl).query("UPDATE leagues SET weights = $2 WHERE id = $1", [id, weights]);
 }
+
+/** Reads the score threshold form: a Schedule score from 0 to 100, or blank for none. */
+export function parseThresholdForm(form: FormData): { scoreThreshold: number | null } | { error: string } {
+  const value = String(form.get("scoreThreshold") ?? "").trim();
+  if (value === "") return { scoreThreshold: null };
+  const scoreThreshold = Number(value);
+  if (!/^\d+(\.\d+)?$/.test(value) || scoreThreshold > 100) {
+    return { error: "The score threshold must be a number from 0 to 100, or blank for none." };
+  }
+  return { scoreThreshold };
+}
+
+/** Only the scheduler sets the league's score threshold: a new Backtest changes its suggestion, never the threshold. */
+export async function saveScoreThreshold(databaseUrl: string, id: string, scoreThreshold: number | null): Promise<void> {
+  await poolFor(databaseUrl).query("UPDATE leagues SET score_threshold = $2 WHERE id = $1", [id, scoreThreshold]);
+}
