@@ -1,7 +1,7 @@
 import { Button, Callout, DataList, Flex, Heading, Table, Text, TextField } from "@radix-ui/themes";
 import { Form, Link, data, redirect, useActionData, useLoaderData } from "react-router";
-import { defaultKFactor } from "../backtest-fit";
-import { backtestFit, createBacktest, defaultSeeds, failBacktest, listBacktests, parseBacktestForm } from "../backtests.server";
+import { defaultKFactor, defaultSeeds } from "../backtest-fit";
+import { backtestFit, createBacktest, failBacktest, listBacktests, parseBacktestForm } from "../backtests.server";
 import { prepareDatabase } from "../db.server";
 import type { AppDeps } from "../deps.server";
 import { productionDeps } from "../deps.server";

@@ -20,6 +20,8 @@ export type BacktestFit = {
 };
 
 export const defaultKFactor = 32;
+export const defaultSeeds = 5;
+export const maxSeeds = 20;
 /** shortcut: a guess at a typical indoor margin, used when a league has under 3 decisive games; tune it from real leagues. */
 export const defaultMarginModel: MarginModel = { intercept: 5, slope: 0, sd: 3 };
 

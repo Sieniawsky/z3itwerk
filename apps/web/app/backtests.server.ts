@@ -11,7 +11,7 @@ import {
   type SolveProblem,
   type SolveResult,
 } from "@z3itwerk/schema";
-import { defaultKFactor, fitBacktest, type BacktestFit, type FitGame } from "./backtest-fit";
+import { defaultKFactor, defaultSeeds, fitBacktest, maxSeeds, type BacktestFit, type FitGame } from "./backtest-fit";
 import { metrics, seasonMetrics, spread, type Metric, type SeasonWeek, type Spread } from "./backtest-report";
 import type { League } from "./leagues.server";
 import { poolFor } from "./pool.server";
@@ -43,8 +43,6 @@ export type BacktestSummary = {
   seeds: SeedProgress[];
 };
 
-export const defaultSeeds = 5;
-export const maxSeeds = 20;
 /** Longer than a Regular season of 10-minute solves: a backtest still running after this has died. */
 const staleAfter = "3 hours";
 
