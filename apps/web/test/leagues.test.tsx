@@ -1923,6 +1923,22 @@ describe("backtests", () => {
     expect(shown.rows.find((row) => row.metric === "rematchGames")).toMatchObject({ real: 14 });
   });
 
+  it("still scores a real week whose night was lost entirely", async () => {
+    const leagueId = await newLeague({ past: "on" });
+    const week2 = Array.from({ length: 15 }, (_, index) => 55200 + index);
+    await syncWith(leagueId, cancelling(tucLeague(), ...week2));
+    const started: Started = [];
+    await requestBacktest(leagueId, {}, started);
+    const scoredWeeks: number[] = [];
+
+    await backtestPage(
+      { request: get(`http://localhost/leagues/${leagueId}/backtests/${started[0]![0]}`), params: { leagueId, backtestId: started[0]![0] } },
+      deps({ score: async (request) => (scoredWeeks.push(request.problem.targetWeek), scored()) }),
+    );
+
+    expect(scoredWeeks.sort()).toEqual([1, 2]);
+  });
+
   it("draws the same simulated results when re-run with the same seeds and inputs, and different ones per seed", async () => {
     const leagueId = await pastLeague();
     const started: Started = [];

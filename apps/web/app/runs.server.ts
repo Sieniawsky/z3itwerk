@@ -375,8 +375,9 @@ export async function tucWeek(
     [snapshot.id, week],
   );
   if (!rows.length) return null;
-  const games: Game[] = rows.map(({ field, timeslot, teams }) => ({ field, timeslot, teams }));
-  const cancelled = games.filter((_, index) => rows[index]!.cancelled);
+  const plain = ({ field, timeslot, teams }: Game): Game => ({ field, timeslot, teams });
+  const games = rows.map(plain);
+  const cancelled = rows.filter((row) => row.cancelled).map(plain);
   const { rows: schedules } = await pool.query<{ id: string; games: Game[] }>(
     `SELECT id::text, result->'games' AS games FROM runs
      WHERE league_id = $1 AND target_week = $2 AND result ? 'games' ORDER BY runs.id`,
