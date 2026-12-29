@@ -29,6 +29,7 @@ function tucLeague(scored: number, edit: (game: SyncedGame) => SyncedGame = (gam
           field: "LAM A",
           homeTeamId: 10700 + index * 2,
           awayTeamId: 10701 + index * 2,
+          label: null,
           result: week <= scored ? { homeScore: 15, awayScore: 12, isDefault: false, homeRatingPoints: 9 } : null,
         }),
       ),

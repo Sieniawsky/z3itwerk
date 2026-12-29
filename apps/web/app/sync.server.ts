@@ -111,9 +111,9 @@ export async function runSync(
     const games = league.games;
     await client.query(
       `INSERT INTO snapshot_games (snapshot_id, tuc_game_id, week, date, timeslot, field, home_team_id,
-         away_team_id, home_score, away_score, is_default, home_rating_points)
+         away_team_id, home_score, away_score, is_default, home_rating_points, label)
        SELECT $1, * FROM unnest($2::bigint[], $3::integer[], $4::date[], $5::text[], $6::text[],
-         $7::bigint[], $8::bigint[], $9::integer[], $10::integer[], $11::boolean[], $12::integer[])`,
+         $7::bigint[], $8::bigint[], $9::integer[], $10::integer[], $11::boolean[], $12::integer[], $13::text[])`,
       [
         snapshotId,
         games.map((game) => game.tucId),
@@ -127,6 +127,7 @@ export async function runSync(
         games.map((game) => game.result?.awayScore ?? null),
         games.map((game) => game.result?.isDefault ?? null),
         games.map((game) => game.result?.homeRatingPoints ?? null),
+        games.map((game) => game.label),
       ],
     );
     if (previousId) {

@@ -27,6 +27,8 @@ export type SyncedGame = {
   field: string;
   homeTeamId: number;
   awayTeamId: number;
+  /** A playoff game's bracket position (e.g. "A-1") or, in the final Playoff week, its placement ("1st"); null in the Regular season. */
+  label: string | null;
   /** Null for a game whose score is not entered yet. */
   result: SyncedResult | null;
 };
@@ -105,7 +107,11 @@ export async function sync(
     }
     const slot = cells.eq(1).find('a[href*="games/view?game="]');
     if (!slot.length || !dates.length) continue;
-    const homeTeamId = teamId(cells.eq(3).find('a[id^="teams_team_"]').attr("id"));
+    // An unpopulated playoff game names its teams in plain text ("Winner of game A-1"), so it waits for both team links.
+    const home = cells.eq(3).find('a[id^="teams_team_"]');
+    const away = cells.eq(4).find('a[id^="teams_team_"]');
+    if (!home.length || !away.length) continue;
+    const homeTeamId = teamId(home.attr("id"));
     const tucId = Number(new URL(slot.attr("href") ?? "", tuc).searchParams.get("game"));
     const field = cells.eq(2).text().trim();
     const fieldId = Number(cells.eq(2).find('a[id^="fields_field_"]').attr("id")?.replace("fields_field_", ""));
@@ -117,7 +123,8 @@ export async function sync(
       timeslot: startTime(slot.text()),
       field,
       homeTeamId,
-      awayTeamId: teamId(cells.eq(4).find('a[id^="teams_team_"]').attr("id")),
+      awayTeamId: teamId(away.attr("id")),
+      label: cells.first().text().trim() || null,
       result: await result(cells.eq(5).text(), () => ratingPoints(get, tucId, homeTeamId)),
     });
   }

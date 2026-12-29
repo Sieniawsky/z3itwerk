@@ -185,6 +185,7 @@ function tucLeague(ratingShift = 0): SyncedLeague {
       field: fields[index % 3]!,
       homeTeamId: 10700 + index * 2,
       awayTeamId: 10701 + index * 2,
+      label: null,
       // Week 2 is entered in TUC but not played yet.
       result: week === 1 ? { homeScore: 15, awayScore: 12, isDefault: false, homeRatingPoints: 9 } : null,
     })),
@@ -1415,6 +1416,7 @@ describe("TUC weeks", () => {
           field: game.field,
           homeTeamId: tucId(game.teams[0]),
           awayTeamId: tucId(game.teams[1]),
+          label: null,
           result: null,
         })),
       ],

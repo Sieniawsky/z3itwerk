@@ -228,4 +228,4 @@ A `pnpm` workspace:
 
 - Which Zuluru pages expose per-game rating points and the full schedule history (first scraper spike).
 - Whether the rolling-horizon model solves within the default 60s for 30 teams.
-- How Zuluru shows playoff games before a bracket is populated, and where each game's placement label (e.g. "1st", "9th") can be read. This needs a fixture captured during a live playoff.
+- ~~How Zuluru shows playoff games before a bracket is populated, and where each game's placement label (e.g. "1st", "9th") can be read.~~ Answered in `docs/spikes/zuluru-pages.md` ("Playoff weeks", #21): placeholder text instead of team links, and the label in the schedule row's first cell. Populated brackets were checked against league 863.
