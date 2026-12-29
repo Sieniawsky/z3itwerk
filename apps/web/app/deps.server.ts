@@ -26,6 +26,8 @@ export type AppDeps = {
    * not wait for the Backtest to finish.
    */
   startBacktest: (backtestId: string, seeds: number[], weeks: number) => Promise<void>;
+  /** Starts the Automatic pipeline's check of one league in the background, as when its schedule fires. */
+  startCheck: (leagueId: string) => Promise<void>;
   /** Scores a Schedule with the engine and lists the Hard rules it breaks. */
   score: (request: ScoreRequest) => Promise<ScoreResult>;
   databaseUrl: string;
@@ -49,6 +51,10 @@ export async function productionDeps(): Promise<AppDeps> {
           input: JSON.stringify({ backtestId, seeds, weeks }),
         }),
       );
+    },
+    startCheck: async (leagueId) => {
+      if (!process.env.MONITOR_FUNCTION_NAME) throw new Error("MONITOR_FUNCTION_NAME is not configured");
+      await invokeInBackground(process.env.MONITOR_FUNCTION_NAME, { leagueId });
     },
     score: async (request) => parseScoreResult(await callEngine(parseScoreRequest(request))),
   };

@@ -11,6 +11,7 @@ import {
   saveDefaultWeights,
   savePlayoffPins,
 } from "../leagues.server";
+import { pipelineStatus, rerunPipeline } from "../monitor.server";
 import { ordinal } from "../ordinal";
 import { usePollWhile } from "../poll";
 import { latestSnapshot } from "../runs.server";
@@ -32,6 +33,7 @@ export async function loader(args: Args, deps?: AppDeps) {
     fields: await leagueFields(resolved.databaseUrl, league.id),
     latestSync: await latestSync(resolved.databaseUrl, league.id),
     snapshots: await snapshots(resolved.databaseUrl, league.id),
+    pipeline: await pipelineStatus(resolved.databaseUrl, league.id),
   };
 }
 
@@ -46,6 +48,13 @@ export async function action(args: Args, deps?: AppDeps) {
   if (intent === "markPast") {
     await markPast(resolved.databaseUrl, league.id);
     return { markedPast: true };
+  }
+  if (intent === "rerun") {
+    if (!(await rerunPipeline(resolved.databaseUrl, league.id))) {
+      return data({ error: "Only a stopped pipeline can be re-run." }, { status: 409 });
+    }
+    await resolved.startCheck(league.id);
+    return { rerun: true };
   }
   if (intent === "savePins" || intent === "saveWeights") {
     if (league.past) return data({ error: "A past league is read-only." }, { status: 409 });
@@ -83,6 +92,12 @@ const statusText = {
   login_required: "Login required: TUC rejected the stored credentials. Update them, then sync again.",
 } as const;
 
+const pipelineText = {
+  watching: "waiting for every score.",
+  finalized: "finalized.",
+  stopped: "stopped.",
+} as const;
+
 function describeDiff(diff: SnapshotDiff): string {
   const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   const parts = [
@@ -96,7 +111,7 @@ function describeDiff(diff: SnapshotDiff): string {
 }
 
 export default function LeaguePage() {
-  const { league, fields, latestSync, snapshots } = useLoaderData<typeof loader>();
+  const { league, fields, latestSync, snapshots, pipeline } = useLoaderData<typeof loader>();
   const fieldNames = fields.map((field) => field.name);
   const result = useActionData<typeof action>();
   const running = latestSync?.status === "running";
@@ -194,6 +209,28 @@ export default function LeaguePage() {
             </Form>
           )}
         </Panel>
+
+        {league.past ? null : (
+          <Panel title="Automatic pipeline">
+            <Text as="p" size="2" color="gray">
+              Syncs every 3 hours from the morning after game night until the week is finalized, and emails you about
+              any issue.
+            </Text>
+            <Text as="p" role="status" mt="2">
+              {pipeline
+                ? `Week ${pipeline.week}: ${pipelineText[pipeline.status]}${pipeline.reason ? ` ${pipeline.reason}` : ""}`
+                : "No played week watched yet."}
+            </Text>
+            {pipeline?.status === "stopped" ? (
+              <Form method="post">
+                <input type="hidden" name="intent" value="rerun" />
+                <Button type="submit" mt="4">
+                  Re-run
+                </Button>
+              </Form>
+            ) : null}
+          </Panel>
+        )}
 
         <Panel title="Default Soft goal weights">
           <Form method="post">
