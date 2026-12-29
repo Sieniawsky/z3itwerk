@@ -3,6 +3,7 @@ import { Form, Link, data, redirect, useActionData, useLoaderData } from "react-
 import { prepareDatabase } from "../db.server";
 import type { AppDeps } from "../deps.server";
 import { productionDeps } from "../deps.server";
+import { backtestWeek } from "../backtests.server";
 import { findLeague } from "../leagues.server";
 import { usePollWhile } from "../poll";
 import type { Diagnostics, Game } from "@z3itwerk/schema";
@@ -11,7 +12,7 @@ import { readAuthenticated } from "../session.server";
 import { Field, Panel } from "../shell";
 import { softGoals } from "../soft-goals";
 
-type Args = { request: Request; params: { leagueId?: string; runId?: string } };
+type Args = { request: Request; params: { leagueId?: string; runId?: string; backtestId?: string; week?: string } };
 
 export async function loader(args: Args, deps?: AppDeps) {
   const resolved = deps ?? (await productionDeps());
@@ -19,11 +20,20 @@ export async function loader(args: Args, deps?: AppDeps) {
   await prepareDatabase(resolved.databaseUrl);
   const league = await findLeague(resolved.databaseUrl, args.params.leagueId ?? "");
   if (!league) throw data("League not found", { status: 404 });
+  const backtestId = args.params.backtestId ?? null;
+  if (backtestId) {
+    // A Backtest week stands alone: no other Runs or TUC week compare with simulated history.
+    const run = await backtestWeek(resolved.databaseUrl, league.id, backtestId, args.params.week ?? "");
+    if (!run) throw data("Backtest week not found", { status: 404 });
+    const score = run.result && "score" in run.result ? run.result.score : null;
+    return { league, run, backtestId, weekRuns: [{ ...run, score, brokenRules: null }], tucWeek: null };
+  }
   const run = await findRun(resolved.databaseUrl, league.id, args.params.runId ?? "");
   if (!run) throw data("Run not found", { status: 404 });
   return {
     league,
     run,
+    backtestId,
     weekRuns: await listWeekRuns(resolved.databaseUrl, league.id, run.targetWeek),
     tucWeek: await tucWeek(resolved.databaseUrl, league, run.targetWeek, resolved.score),
   };
@@ -124,7 +134,7 @@ function DiagnosticsTable({ diagnostics, caption = "Diagnostics" }: { diagnostic
 }
 
 export default function ReviewPage() {
-  const { league, run, weekRuns, tucWeek } = useLoaderData<typeof loader>();
+  const { league, run, backtestId, weekRuns, tucWeek } = useLoaderData<typeof loader>();
   const matched = weekRuns.find((other) => other.id === tucWeek?.matchedRunId);
   const actionData = useActionData<typeof action>();
   usePollWhile(run.status === "running");
@@ -149,7 +159,11 @@ export default function ReviewPage() {
         <span className={`stamp stamp-${brokenRules?.length ? "failed" : run.status}`}>
           {statusOf({ ...run, brokenRules })}
         </span>
-        <Link to={`/leagues/${league.id}/generate`}>← Generate</Link>
+        {backtestId ? (
+          <Link to={`/leagues/${league.id}/backtests`}>← Backtest {backtestId}</Link>
+        ) : (
+          <Link to={`/leagues/${league.id}/generate`}>← Generate</Link>
+        )}
       </Flex>
       {run.parentId ? (
         <nav aria-label="Lineage" className="panel-spaced">
@@ -171,7 +185,10 @@ export default function ReviewPage() {
             ["Rating window", problem.ratingWindow],
             ["Timeout", `${problem.settings.timeLimitSeconds}s`],
             ["Seed", `${problem.settings.seed}${problem.settings.singleThread ? ", single thread" : ""}`],
-            ["Built from", `Sync snapshot ${run.snapshotId}, schema version ${run.schemaVersion}`],
+            [
+              "Built from",
+              `${backtestId ? `Backtest ${backtestId}'s simulated history, from ` : ""}Sync snapshot ${run.snapshotId}, schema version ${run.schemaVersion}`,
+            ],
           ] as const
         ).map(([label, value]) => (
           <DataList.Item key={label}>
@@ -244,7 +261,7 @@ export default function ReviewPage() {
         </Panel>
       ) : null}
 
-      {games && editable(run) && !league.past ? (
+      {games && editable(run) && !league.past && !backtestId ? (
         <Panel title="Edit" className="panel-spaced">
           <Text as="p" size="2" color="gray" mb="3">
             Each swap saves a new schedule made from this one, scored by the engine. This schedule stays as it is.
@@ -317,7 +334,11 @@ export default function ReviewPage() {
               <Table.Row key={other.id} className={other.id === run.id ? "current-row" : undefined}>
                 <Table.RowHeaderCell>
                   {other.id === run.id ? (
-                    `This ${other.parentId ? "edit" : "run"} (${other.id}${other.parentId ? ` of ${other.parentId}` : ""})`
+                    backtestId ? (
+                      `Backtest ${backtestId}`
+                    ) : (
+                      `This ${other.parentId ? "edit" : "run"} (${other.id}${other.parentId ? ` of ${other.parentId}` : ""})`
+                    )
                   ) : (
                     <>
                       <Link to={`/leagues/${league.id}/runs/${other.id}`}>{scheduleName(other)}</Link>

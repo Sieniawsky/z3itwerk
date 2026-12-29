@@ -1,3 +1,4 @@
+import { backtestSeason } from "./backtests.server";
 import { poolFor } from "./pool.server";
 
 export type RatingPoint = { week: number; rating: number };
@@ -15,8 +16,8 @@ export type TeamFairness = {
   scoredGames: number;
   /** Rating after each week with scores; week 0 is the starting rating. */
   history: RatingPoint[];
-  /** Rebuilt from rating points, unless one of the team's scored games has none. */
-  historySource: "rating points" | "sync snapshots";
+  /** Rebuilt from rating points, unless one of the team's scored games has none; a Backtest's are simulated. */
+  historySource: "rating points" | "sync snapshots" | "simulated";
 };
 
 export type Fairness = {
@@ -69,29 +70,81 @@ export async function fairness(
   );
   const fromPoints = historyFromPoints(teams, games);
   const fromSnapshots = lacksPoints.size ? await historyFromSnapshots(databaseUrl, leagueId) : new Map();
-  const names = new Map(teams.map((team) => [team.tucId, team.name]));
-
+  const counted = games.map((game) => ({
+    ...game,
+    margin: game.homeScore !== null && game.awayScore !== null && !game.isDefault ? game.homeScore - game.awayScore : null,
+  }));
   return {
     leagueName: snapshot.leagueName,
-    teams: teams.map((team) => {
-      const own = games.filter((game) => game.homeTeamId === team.tucId || game.awayTeamId === team.tucId);
-      const opponents = tally(own.map((game) => (game.homeTeamId === team.tucId ? game.awayTeamId : game.homeTeamId)));
-      const ownScored = own.filter((game) => scored.includes(game));
-      const fallback = lacksPoints.has(team.tucId);
-      return {
-        ...team,
-        timeslots: tally(own.map((game) => game.timeslot)),
-        fields: tally(own.map((game) => game.field)),
-        rematches: Object.entries(opponents)
-          .filter(([, count]) => count > 1)
-          .map(([id, count]) => ({ opponent: names.get(id) ?? id, games: count })),
-        blowouts: ownScored.filter((game) => Math.abs(game.homeScore! - game.awayScore!) >= blowoutThreshold).length,
-        scoredGames: ownScored.length,
-        history: (fallback ? fromSnapshots : fromPoints).get(team.tucId) ?? [],
-        historySource: fallback ? "sync snapshots" : "rating points",
-      };
-    }),
+    teams: summarize(teams, counted, blowoutThreshold, (tucId) =>
+      lacksPoints.has(tucId)
+        ? { history: fromSnapshots.get(tucId) ?? [], historySource: "sync snapshots" }
+        : { history: fromPoints.get(tucId) ?? [], historySource: "rating points" },
+    ),
   };
+}
+
+/**
+ * Fairness of a Backtest's simulated season, from its own games and Ratings instead of any Sync snapshot (ADR-0007);
+ * null if the league has no such backtest. Teams are identified by name.
+ */
+export async function backtestFairness(
+  databaseUrl: string,
+  leagueId: string,
+  backtestId: string,
+  blowoutThreshold: number,
+): Promise<Fairness | null> {
+  const season = await backtestSeason(databaseUrl, leagueId, backtestId);
+  if (!season) return null;
+  const ratings = [season.problem.teams, ...season.weeks.map((week) => week.teams)];
+  const games = season.weeks.flatMap((week, index) =>
+    week.results.map((result) => ({
+      week: index + 1,
+      timeslot: result.timeslot,
+      field: result.field,
+      homeTeamId: result.teams[0],
+      awayTeamId: result.teams[1],
+      margin: result.margin,
+    })),
+  );
+  return {
+    leagueName: `Backtest ${backtestId}`,
+    teams: summarize(
+      ratings.at(-1)!.map((team) => ({ tucId: team.name, name: team.name, rating: team.rating })),
+      games,
+      blowoutThreshold,
+      (name) => ({
+        history: ratings.map((teams, week) => ({ week, rating: teams.find((team) => team.name === name)!.rating })),
+        historySource: "simulated",
+      }),
+    ),
+  };
+}
+
+/** Each team's counts from plain game rows; a game's margin is null when it has no score or is a default. */
+function summarize(
+  teams: Array<{ tucId: string; name: string; rating: number }>,
+  games: Array<{ week: number; timeslot: string; field: string; homeTeamId: string; awayTeamId: string; margin: number | null }>,
+  blowoutThreshold: number,
+  historyOf: (tucId: string) => Pick<TeamFairness, "history" | "historySource">,
+): TeamFairness[] {
+  const names = new Map(teams.map((team) => [team.tucId, team.name]));
+  return teams.map((team) => {
+    const own = games.filter((game) => game.homeTeamId === team.tucId || game.awayTeamId === team.tucId);
+    const opponents = tally(own.map((game) => (game.homeTeamId === team.tucId ? game.awayTeamId : game.homeTeamId)));
+    const ownScored = own.filter((game) => game.margin !== null);
+    return {
+      ...team,
+      timeslots: tally(own.map((game) => game.timeslot)),
+      fields: tally(own.map((game) => game.field)),
+      rematches: Object.entries(opponents)
+        .filter(([, count]) => count > 1)
+        .map(([id, count]) => ({ opponent: names.get(id) ?? id, games: count })),
+      blowouts: ownScored.filter((game) => Math.abs(game.margin!) >= blowoutThreshold).length,
+      scoredGames: ownScored.length,
+      ...historyOf(team.tucId),
+    };
+  });
 }
 
 function tally(values: string[]): Record<string, number> {

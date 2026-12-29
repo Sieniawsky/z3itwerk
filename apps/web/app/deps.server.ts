@@ -3,10 +3,14 @@ import { fileURLToPath } from "node:url";
 import {
   parseScoreRequest,
   parseScoreResult,
+  parseSimulateRequest,
+  parseSimulateResult,
   parseSolveProblem,
   parseSolveResult,
   type ScoreRequest,
   type ScoreResult,
+  type SimulateRequest,
+  type SimulateResult,
   type SolveProblem,
   type SolveResult,
 } from "@z3itwerk/schema";
@@ -17,6 +21,8 @@ export type AppDeps = {
   startSync: (syncId: string) => Promise<void>;
   /** Starts a running Run in the background; it must not wait for the Run to finish. */
   startRun: (runId: string) => Promise<void>;
+  /** Starts a running Backtest's Step Functions workflow over its weeks; it must not wait for the Backtest to finish. */
+  startBacktest: (backtestId: string, weeks: number) => Promise<void>;
   /** Scores a Schedule with the engine and lists the Hard rules it breaks. */
   score: (request: ScoreRequest) => Promise<ScoreResult>;
   databaseUrl: string;
@@ -32,6 +38,15 @@ export async function productionDeps(): Promise<AppDeps> {
     sessionSecret: process.env.SESSION_SECRET ?? (await readSecret(process.env.SESSION_SECRET_ID)),
     startSync: async (syncId) => invokeInBackground((await sstLinks()).SyncWorker.name, { syncId }),
     startRun: async (runId) => invokeInBackground((await sstLinks()).RunWorker.name, { runId }),
+    startBacktest: async (backtestId, weeks) => {
+      const { SFNClient, StartExecutionCommand } = await import("@aws-sdk/client-sfn");
+      await new SFNClient({}).send(
+        new StartExecutionCommand({
+          stateMachineArn: process.env.BACKTEST_STATE_MACHINE_ARN,
+          input: JSON.stringify({ backtestId, weeks }),
+        }),
+      );
+    },
     score: async (request) => parseScoreResult(await callEngine(parseScoreRequest(request))),
   };
 }
@@ -41,7 +56,12 @@ export function engine(): (problem: SolveProblem) => Promise<SolveResult> {
   return async (problem) => parseSolveResult(await callEngine(parseSolveProblem(problem)));
 }
 
-function callEngine(payload: SolveProblem | ScoreRequest): Promise<unknown> {
+/** The engine's simulateWeek, which the backtest worker calls. */
+export function simulator(): (request: SimulateRequest) => Promise<SimulateResult> {
+  return async (request) => parseSimulateResult(await callEngine(parseSimulateRequest(request)));
+}
+
+function callEngine(payload: SolveProblem | ScoreRequest | SimulateRequest): Promise<unknown> {
   return process.env.ENGINE === "subprocess" ? callViaSubprocess(payload) : callViaLambda(payload);
 }
 

@@ -367,6 +367,59 @@ class ScoreResult(BaseModel):
     ]
 
 
+class MarginModel(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    intercept: float
+    slope: float
+    sd: Annotated[float, Field(ge=0.0)]
+
+
+class SimulateRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    schemaVersion: Literal['3']
+    teams: Annotated[
+        list[Team],
+        Field(description='Every Team with its Rating before the week.', min_length=2),
+    ]
+    games: Annotated[list[Game], Field(min_length=1)]
+    kFactor: Annotated[float, Field(gt=0.0)]
+    marginModel: MarginModel
+    seed: Annotated[int, Field(ge=0)]
+
+
+class SimulatedResult(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    field: Annotated[str, Field(min_length=1)]
+    timeslot: Annotated[str, Field(min_length=1)]
+    teams: Annotated[list[Team1], Field(max_length=2, min_length=2)]
+    margin: Annotated[
+        int, Field(description="The first team's score minus the second's: 0 is a tie.")
+    ]
+
+
+class SimulateResult(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    schemaVersion: Literal['3']
+    results: Annotated[
+        list[SimulatedResult],
+        Field(description="One per Game, in the request's order."),
+    ]
+    teams: Annotated[
+        list[Team],
+        Field(
+            description="Every Team with its Rating after the week, in the request's order."
+        ),
+    ]
+
+
 class SolveProblem(BaseModel):
     model_config = ConfigDict(
         extra='forbid',

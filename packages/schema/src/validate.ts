@@ -1,7 +1,14 @@
 import Ajv2020 from "ajv/dist/2020.js";
 import type { ValidateFunction } from "ajv";
 import schema from "../solve.schema.json" with { type: "json" };
-import type { ScoreRequest, ScoreResult, SolveProblem, SolveResult } from "./generated/types";
+import type {
+  ScoreRequest,
+  ScoreResult,
+  SimulateRequest,
+  SimulateResult,
+  SolveProblem,
+  SolveResult,
+} from "./generated/types";
 
 const ajv = new Ajv2020({ allErrors: true, strict: true });
 ajv.addSchema(schema);
@@ -17,6 +24,12 @@ const validateScoreRequest = mustCompile<ScoreRequest>(
 );
 const validateScoreResult = mustCompile<ScoreResult>(
   "https://z3itwerk.local/schema/solve/v3.json#/$defs/ScoreResult",
+);
+const validateSimulateRequest = mustCompile<SimulateRequest>(
+  "https://z3itwerk.local/schema/solve/v3.json#/$defs/SimulateRequest",
+);
+const validateSimulateResult = mustCompile<SimulateResult>(
+  "https://z3itwerk.local/schema/solve/v3.json#/$defs/SimulateResult",
 );
 
 export class SchemaError extends Error {
@@ -43,6 +56,16 @@ export function parseScoreRequest(value: unknown): ScoreRequest {
 
 export function parseScoreResult(value: unknown): ScoreResult {
   if (!validateScoreResult(value)) fail(validateScoreResult);
+  return value;
+}
+
+export function parseSimulateRequest(value: unknown): SimulateRequest {
+  if (!validateSimulateRequest(value)) fail(validateSimulateRequest);
+  return value;
+}
+
+export function parseSimulateResult(value: unknown): SimulateResult {
+  if (!validateSimulateResult(value)) fail(validateSimulateResult);
   return value;
 }
 

@@ -3,12 +3,12 @@ import { data, redirect, useLoaderData } from "react-router";
 import { prepareDatabase } from "../db.server";
 import type { AppDeps } from "../deps.server";
 import { productionDeps } from "../deps.server";
-import { fairness } from "../fairness.server";
+import { backtestFairness, fairness } from "../fairness.server";
 import { findLeague } from "../leagues.server";
 import { readAuthenticated } from "../session.server";
 import { Panel } from "../shell";
 
-type Args = { request: Request; params: { leagueId?: string } };
+type Args = { request: Request; params: { leagueId?: string; backtestId?: string } };
 
 export async function loader(args: Args, deps?: AppDeps) {
   const resolved = deps ?? (await productionDeps());
@@ -16,26 +16,31 @@ export async function loader(args: Args, deps?: AppDeps) {
   await prepareDatabase(resolved.databaseUrl);
   const league = await findLeague(resolved.databaseUrl, args.params.leagueId ?? "");
   if (!league) throw data("League not found", { status: 404 });
-  const report = await fairness(resolved.databaseUrl, league.id, league.blowoutThreshold);
-  return { league, leagueName: report?.leagueName ?? null, teams: report?.teams ?? [] };
+  const backtestId = args.params.backtestId ?? null;
+  const report = backtestId
+    ? await backtestFairness(resolved.databaseUrl, league.id, backtestId, league.blowoutThreshold)
+    : await fairness(resolved.databaseUrl, league.id, league.blowoutThreshold);
+  if (backtestId && !report) throw data("Backtest not found", { status: 404 });
+  return { league, backtestId, leagueName: report?.leagueName ?? null, teams: report?.teams ?? [] };
 }
 
 export default function FairnessPage() {
-  const { league, teams } = useLoaderData<typeof loader>();
+  const { league, backtestId, teams } = useLoaderData<typeof loader>();
   const fields = [...new Set(teams.flatMap((team) => Object.keys(team.fields)))].sort();
   const ratings = teams.flatMap((team) => team.history.map((point) => point.rating));
   const range = { min: Math.min(...ratings), max: Math.max(...ratings) };
   return (
     <>
       <Heading as="h1" size="8" mb="4">
-        Fairness
+        Fairness{backtestId ? ` · Backtest ${backtestId}` : ""}
       </Heading>
       {teams.length ? (
         <Panel title="Per team">
           <Text as="p" size="2" color="gray" mb="3">
-            Blowouts are games won by {league.blowoutThreshold} or more. Rating history is rebuilt from each game's rating
-            points; a team marked * has a scored game without rating points, so its history is the ratings captured at
-            each sync.
+            Blowouts are games won by {league.blowoutThreshold} or more.{" "}
+            {backtestId
+              ? "Games, results and ratings are the backtest's simulated season, not TUC's."
+              : "Rating history is rebuilt from each game's rating points; a team marked * has a scored game without rating points, so its history is the ratings captured at each sync."}
           </Text>
           <Table.Root size="1" className="dense sticky">
             <Table.Header>
@@ -86,7 +91,7 @@ export default function FairnessPage() {
         </Panel>
       ) : (
         <Text as="p" color="gray">
-          Sync the league to see its fairness.
+          {backtestId ? "The backtest has no simulated weeks yet." : "Sync the league to see its fairness."}
         </Text>
       )}
     </>

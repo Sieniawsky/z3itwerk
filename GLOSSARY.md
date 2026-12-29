@@ -186,7 +186,7 @@ Plain-language statements of the main trade-offs in a **Schedule**.
 ### Backtesting
 
 **Backtest**:
-A replay of a **Past league** in which the solver schedules every **Week** from that league's own simulated history.
+A replay of a **Past league's** **Regular season** in which the solver schedules every **Week** from that league's own simulated history. **Playoff weeks** are skipped.
 _Avoid_: simulation, dry run
 
 **Simulated result**:
