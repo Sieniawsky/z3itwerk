@@ -1,13 +1,14 @@
-import { Callout, DataList, Flex, Grid, Heading, Table, Text } from "@radix-ui/themes";
-import { Link, data, redirect, useLoaderData } from "react-router";
+import { Button, Callout, DataList, Flex, Grid, Heading, Table, Text } from "@radix-ui/themes";
+import { Form, Link, data, redirect, useActionData, useLoaderData } from "react-router";
 import { prepareDatabase } from "../db.server";
 import type { AppDeps } from "../deps.server";
 import { productionDeps } from "../deps.server";
 import { findLeague } from "../leagues.server";
 import { usePollWhile } from "../poll";
-import { findRun, listWeekRuns } from "../runs.server";
+import type { Game } from "@z3itwerk/schema";
+import { createEdit, findRun, listWeekRuns, type Run, type RunSummary } from "../runs.server";
 import { readAuthenticated } from "../session.server";
-import { Panel } from "../shell";
+import { Field, Panel } from "../shell";
 import { softGoals } from "../soft-goals";
 
 type Args = { request: Request; params: { leagueId?: string; runId?: string } };
@@ -23,7 +24,56 @@ export async function loader(args: Args, deps?: AppDeps) {
   return { league, run, weekRuns: await listWeekRuns(resolved.databaseUrl, league.id, run.targetWeek) };
 }
 
+/** Saves a swap of two games' slots, or of two teams' places, as a new schedule made from this one. */
+export async function action(args: Args, deps?: AppDeps) {
+  const resolved = deps ?? (await productionDeps());
+  if (!(await readAuthenticated(args.request, resolved.sessionSecret))) return redirect("/login");
+  await prepareDatabase(resolved.databaseUrl);
+  const league = await findLeague(resolved.databaseUrl, args.params.leagueId ?? "");
+  if (!league) throw data("League not found", { status: 404 });
+  const run = await findRun(resolved.databaseUrl, league.id, args.params.runId ?? "");
+  if (!run) throw data("Run not found", { status: 404 });
+  if (league.past) return data({ error: "Past leagues are read-only." }, { status: 403 });
+  if (!editable(run)) return data({ error: "Only a schedule of schema version 3 or later can be edited." }, { status: 409 });
+  const form = await args.request.formData();
+  const games = run.result.games;
+  let edited: typeof games;
+  if (form.get("intent") === "swapGames") {
+    const [a, b] = form.getAll("game").map(Number);
+    if (a === undefined || b === undefined || a === b || !games[a] || !games[b]) {
+      return data({ error: "Choose two different games to swap." }, { status: 400 });
+    }
+    edited = games.map((game, index) => ({ ...game, teams: (index === a ? games[b] : index === b ? games[a] : game)!.teams }));
+  } else {
+    const [a, b] = form.getAll("team").map(String);
+    const playing = new Set(games.flatMap((game) => game.teams));
+    if (!a || !b || a === b || !playing.has(a) || !playing.has(b)) {
+      return data({ error: "Choose two different teams to swap." }, { status: 400 });
+    }
+    const swap = (name: string) => (name === a ? b : name === b ? a : name);
+    edited = games.map((game) => ({ ...game, teams: [swap(game.teams[0]), swap(game.teams[1])] }));
+  }
+  let editId: string;
+  try {
+    editId = await createEdit(resolved.databaseUrl, run, edited, resolved.score);
+  } catch (error) {
+    return data({ error: `The engine could not score the edit. ${(error as Error).message}` }, { status: 502 });
+  }
+  return redirect(`/leagues/${league.id}/runs/${editId}`);
+}
+
 const statusText = { running: "Running", succeeded: "Schedule", infeasible: "Infeasible", failed: "Failed" } as const;
+
+/** The engine scores only schema version 3 problems, so older Runs' schedules cannot be edited. */
+const editable = (run: Run): run is Run & { result: { games: Game[] } } =>
+  run.schemaVersion === "3" && !!run.result && "games" in run.result;
+
+/** A hand edit's status is whether it keeps the Hard rules; a Run's is how its solve ended. */
+const statusOf = (schedule: RunSummary & { brokenRules: string[] | null }) =>
+  schedule.parentId ? (schedule.brokenRules?.length ? "Breaks hard rules" : "Hand edit") : statusText[schedule.status];
+
+/** "Run 4" for a Run's own schedule, "Edit 7" for a hand edit. */
+const scheduleName = (schedule: RunSummary) => `${schedule.parentId ? "Edit" : "Run"} ${schedule.id}`;
 
 /** The Schedule score's sub-scores, in the order the score weighs them. */
 const subScores = [
@@ -36,20 +86,45 @@ const subScores = [
 
 export default function ReviewPage() {
   const { league, run, weekRuns } = useLoaderData<typeof loader>();
+  const actionData = useActionData<typeof action>();
   usePollWhile(run.status === "running");
   const { problem, result } = run;
   const games = result && "games" in result ? result.games : null;
   // Schedules stored before schema version 3 have no score or diagnostics.
   const diagnostics = result && "diagnostics" in result ? result.diagnostics : null;
+  const brokenRules = result && "brokenRules" in result ? result.brokenRules : null;
+  // A hand edit's ancestors are Schedules for the same week, so weekRuns holds them all.
+  const lineage = [run as RunSummary];
+  for (let parent = run.parentId; parent; parent = lineage[0]!.parentId) {
+    const found = weekRuns.find((other) => other.id === parent);
+    if (!found) break;
+    lineage.unshift(found);
+  }
   return (
     <>
       <Flex align="center" gap="4" mb="4" wrap="wrap">
         <Heading as="h1" size="8">
           Week {run.targetWeek}
         </Heading>
-        <span className={`stamp stamp-${run.status}`}>{statusText[run.status]}</span>
+        <span className={`stamp stamp-${brokenRules?.length ? "failed" : run.status}`}>
+          {statusOf({ ...run, brokenRules })}
+        </span>
         <Link to={`/leagues/${league.id}/generate`}>← Generate</Link>
       </Flex>
+      {run.parentId ? (
+        <nav aria-label="Lineage" className="panel-spaced">
+          {lineage.map((schedule, index) => (
+            <span key={schedule.id}>
+              {index > 0 ? " → " : ""}
+              {schedule.id === run.id ? (
+                scheduleName(schedule)
+              ) : (
+                <Link to={`/leagues/${league.id}/runs/${schedule.id}`}>{scheduleName(schedule)}</Link>
+              )}
+            </span>
+          ))}
+        </nav>
+      ) : null}
       <DataList.Root orientation={{ initial: "vertical", sm: "horizontal" }} mb="4" size="1">
         {(
           [
@@ -86,6 +161,22 @@ export default function ReviewPage() {
         </Callout.Root>
       ) : null}
 
+      {brokenRules?.length ? (
+        <Callout.Root color="red" role="alert" mb="4">
+          <Callout.Text>This schedule breaks hard rules:</Callout.Text>
+          <ul>
+            {brokenRules.map((rule) => (
+              <li key={rule}>{rule}</li>
+            ))}
+          </ul>
+        </Callout.Root>
+      ) : null}
+      {brokenRules?.length === 0 ? (
+        <Text as="p" mb="4">
+          This edit breaks no hard rules.
+        </Text>
+      ) : null}
+
       {games ? (
         <Panel title="Schedule" className="panel-spaced">
           <Table.Root size="1" className="grid-table">
@@ -113,6 +204,61 @@ export default function ReviewPage() {
         </Panel>
       ) : null}
 
+      {games && editable(run) && !league.past ? (
+        <Panel title="Edit" className="panel-spaced">
+          <Text as="p" size="2" color="gray" mb="3">
+            Each swap saves a new schedule made from this one, scored by the engine. This schedule stays as it is.
+          </Text>
+          {actionData?.error ? (
+            <Callout.Root color="red" role="alert" mb="3">
+              <Callout.Text>{actionData.error}</Callout.Text>
+            </Callout.Root>
+          ) : null}
+          <Grid columns={{ initial: "1", md: "2" }} gap="5">
+            <Form method="post">
+              <input type="hidden" name="intent" value="swapGames" />
+              <Grid columns="2" gap="3">
+                {["First game", "Second game"].map((label) => (
+                  <Field label={label} key={label}>
+                    <select className="select" name="game" defaultValue="">
+                      <option value="">—</option>
+                      {games.map((game, index) => (
+                        <option key={index} value={index}>
+                          {game.timeslot} {game.field}: {game.teams[0]} vs {game.teams[1]}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                ))}
+              </Grid>
+              <Button type="submit" mt="3">
+                Swap games
+              </Button>
+            </Form>
+            <Form method="post">
+              <input type="hidden" name="intent" value="swapTeams" />
+              <Grid columns="2" gap="3">
+                {["First team", "Second team"].map((label) => (
+                  <Field label={label} key={label}>
+                    <select className="select" name="team" defaultValue="">
+                      <option value="">—</option>
+                      {problem.teams.map((team) => (
+                        <option key={team.name} value={team.name}>
+                          {team.name}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                ))}
+              </Grid>
+              <Button type="submit" mt="3">
+                Swap teams
+              </Button>
+            </Form>
+          </Grid>
+        </Panel>
+      ) : null}
+
       <Panel title="Compare" className="panel-spaced">
         <Table.Root size="1">
           <caption>Runs for week {run.targetWeek}</caption>
@@ -131,12 +277,15 @@ export default function ReviewPage() {
               <Table.Row key={other.id} className={other.id === run.id ? "current-row" : undefined}>
                 <Table.RowHeaderCell>
                   {other.id === run.id ? (
-                    `This run (${other.id})`
+                    `This ${other.parentId ? "edit" : "run"} (${other.id}${other.parentId ? ` of ${other.parentId}` : ""})`
                   ) : (
-                    <Link to={`/leagues/${league.id}/runs/${other.id}`}>Run {other.id}</Link>
+                    <>
+                      <Link to={`/leagues/${league.id}/runs/${other.id}`}>{scheduleName(other)}</Link>
+                      {other.parentId ? ` of ${other.parentId}` : ""}
+                    </>
                   )}
                 </Table.RowHeaderCell>
-                <Table.Cell>{statusText[other.status]}</Table.Cell>
+                <Table.Cell>{statusOf(other)}</Table.Cell>
                 {other.score ? (
                   <>
                     <Table.Cell className="meter">{other.score.value}</Table.Cell>

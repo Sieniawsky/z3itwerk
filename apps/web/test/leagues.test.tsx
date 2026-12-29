@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import type { SolveProblem, SolveResult } from "@z3itwerk/schema";
+import type { ScoreRequest, ScoreResult, SolveProblem, SolveResult } from "@z3itwerk/schema";
 import { LoginRequired, type SyncedLeague } from "@z3itwerk/scraper";
 import { Theme } from "@radix-ui/themes";
 import { createRoutesStub } from "react-router";
@@ -15,7 +15,7 @@ import { action as login } from "../app/routes/login";
 import { action as addLeague, loader as leagues } from "../app/routes/leagues";
 import LeagueLayout, { loader as layout } from "../app/routes/league-layout";
 import GeneratePage, { action as generate, loader as generatePage } from "../app/routes/generate";
-import ReviewPage, { loader as review } from "../app/routes/review";
+import ReviewPage, { action as editSchedule, loader as review } from "../app/routes/review";
 import { executeRun } from "../app/runs.server";
 
 const databaseUrl = "postgres://postgres:password@127.0.0.1:5432/z3itwerk";
@@ -33,7 +33,27 @@ function deps(overrides: Partial<AppDeps> = {}): AppDeps {
     sessionSecret,
     startSync: async () => undefined,
     startRun: async () => undefined,
+    score: async () => scored(),
     ...overrides,
+  };
+}
+
+/** The engine fake's score for an edited schedule. */
+function scored(value = 64.5, brokenRules: string[] = []): ScoreResult {
+  return {
+    schemaVersion: "3",
+    score: {
+      value,
+      subScores: { lateBalance: 100, timeslotBalance: 80, ratingCloseness: 70, rematches: 100, fieldBalance: 60 },
+    },
+    diagnostics: {
+      ratingGaps: { mean: 30, max: 45, min: 5 },
+      timeslotCounts: [],
+      rematches: 0,
+      expectedBlowouts: 0,
+      explanation: ["Team 1 and Team 11 are 45 apart, the largest gap this week."],
+    },
+    brokenRules,
   };
 }
 
@@ -1172,5 +1192,156 @@ describe("past leagues", () => {
     expect(screen.queryByRole("link", { name: "Generate" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Mark as past" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Sync from TUC" })).not.toBeInTheDocument();
+  });
+});
+
+async function edit(leagueId: string, runId: string, fields: Record<string, string | string[]>, score = async (_: ScoreRequest) => scored()) {
+  const body = new URLSearchParams();
+  for (const [name, value] of Object.entries(fields)) {
+    for (const item of [value].flat()) body.append(name, item);
+  }
+  return editSchedule(
+    {
+      request: new Request(`http://localhost/leagues/${leagueId}/runs/${runId}`, {
+        method: "POST",
+        headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+        body,
+      }),
+      params: { leagueId, runId },
+    },
+    deps({ score }),
+  );
+}
+
+function editedId(response: unknown, leagueId: string): string {
+  if (!(response instanceof Response)) throw new Error(`expected a redirect: ${JSON.stringify(response)}`);
+  const location = response.headers.get("Location")!;
+  expect(location).toMatch(new RegExp(`^/leagues/${leagueId}/runs/\\d+$`));
+  return location.split("/").pop()!;
+}
+
+describe("hand-editing a schedule", () => {
+  async function solvedRun() {
+    const leagueId = await newLeague();
+    await syncWith(leagueId, tucLeague());
+    const runId = await startedRun(leagueId);
+    await executeRun(databaseUrl, runId, async (problem) => pairInOrder(problem));
+    return { leagueId, runId };
+  }
+
+  it("swaps two games' slots into a new, re-scored schedule linked to its parent, leaving the original unchanged", async () => {
+    const { leagueId, runId } = await solvedRun();
+    const before = await runOf(leagueId, runId);
+    const requests: ScoreRequest[] = [];
+
+    const editId = editedId(
+      await edit(leagueId, runId, { intent: "swapGames", game: ["0", "14"] }, async (request) => {
+        requests.push(request);
+        return scored(64.5);
+      }),
+      leagueId,
+    );
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.problem).toEqual(before.run.problem);
+    expect(requests[0]!.games[0]).toEqual({ field: "LAM A", timeslot: "19:00", teams: ["Team 8", "Team 9"] });
+    expect(requests[0]!.games[14]).toEqual({ field: "LAM C", timeslot: "23:00", teams: ["Team 1", "Team 10"] });
+    const edited = await runOf(leagueId, editId);
+    expect(edited.run).toMatchObject({ parentId: runId, status: "succeeded", targetWeek: 3, problem: before.run.problem });
+    expect(edited.run.result).toEqual({ games: requests[0]!.games, ...scored(64.5) });
+    expect((await runOf(leagueId, runId)).run).toEqual(before.run);
+  });
+
+  it("swaps two teams' places, and an edit of an edit links to the edit it came from", async () => {
+    const { leagueId, runId } = await solvedRun();
+    const requests: ScoreRequest[] = [];
+    const record = async (request: ScoreRequest) => (requests.push(request), scored());
+    const first = editedId(await edit(leagueId, runId, { intent: "swapTeams", team: ["Team 10", "Team 11"] }, record), leagueId);
+
+    const second = editedId(await edit(leagueId, first, { intent: "swapGames", game: ["0", "1"] }, record), leagueId);
+
+    expect(requests[0]!.games.slice(0, 2)).toEqual([
+      { field: "LAM A", timeslot: "19:00", teams: ["Team 1", "Team 11"] },
+      { field: "LAM B", timeslot: "19:00", teams: ["Team 10", "Team 12"] },
+    ]);
+    expect(requests[1]!.games.slice(0, 2).map((game) => game.teams)).toEqual([
+      ["Team 10", "Team 12"],
+      ["Team 1", "Team 11"],
+    ]);
+    const shown = await runOf(leagueId, second);
+    expect(shown.run.parentId).toBe(first);
+    expect(shown.weekRuns.map((run) => [run.id, run.parentId])).toEqual([
+      [runId, null],
+      [first, runId],
+      [second, first],
+    ]);
+  });
+
+  it("shows an edit's score, its broken hard rules and its lineage, and labels edits in the comparison", async () => {
+    const { leagueId, runId } = await solvedRun();
+    const first = editedId(await edit(leagueId, runId, { intent: "swapTeams", team: ["Team 10", "Team 11"] }), leagueId);
+    const second = editedId(
+      await edit(leagueId, first, { intent: "swapGames", game: ["0", "14"] }, async () =>
+        scored(51, ["11pm balance", "Rating window of 150"]),
+      ),
+      leagueId,
+    );
+
+    renderReview(await runOf(leagueId, second), leagueId, second);
+
+    const broken = await screen.findByRole("alert");
+    expect(broken).toHaveTextContent("This schedule breaks hard rules:");
+    expect(screen.getByRole("heading", { level: 1 }).nextElementSibling).toHaveTextContent("Breaks hard rules");
+    expect(within(broken).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "11pm balance",
+      "Rating window of 150",
+    ]);
+    const lineage = screen.getByRole("navigation", { name: "Lineage" });
+    expect(lineage.textContent).toBe(`Run ${runId} → Edit ${first} → Edit ${second}`);
+    expect(within(lineage).getByRole("link", { name: `Edit ${first}` })).toHaveAttribute(
+      "href",
+      `/leagues/${leagueId}/runs/${first}`,
+    );
+    const rows = within(screen.getByRole("table", { name: "Runs for week 3" })).getAllByRole("row");
+    expect(rows.slice(1).map((row) => row.textContent)).toEqual([
+      `Run ${runId}Schedule801009087.510080`,
+      `Edit ${first} of ${runId}Hand edit64.5100807010060`,
+      `This edit (${second} of ${first})Breaks hard rules51100807010060`,
+    ]);
+    expect(screen.queryByRole("table", { name: /Objective value/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Swap games" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Swap teams" })).toBeInTheDocument();
+  });
+
+  it("refuses a swap of one game or team with itself, or of a run with no schedule, and saves nothing", async () => {
+    const { leagueId, runId } = await solvedRun();
+    const failed = await startedRun(leagueId);
+    await executeRun(databaseUrl, failed, async () => {
+      throw new Error("No schedule found within 60 seconds.");
+    });
+
+    expect(refusal(await edit(leagueId, runId, { intent: "swapGames", game: ["3", "3"] })).data).toEqual({
+      error: "Choose two different games to swap.",
+    });
+    expect(refusal(await edit(leagueId, runId, { intent: "swapTeams", team: ["Team 1", "Team 99"] })).data).toEqual({
+      error: "Choose two different teams to swap.",
+    });
+    expect(refusal(await edit(leagueId, failed, { intent: "swapGames", game: ["0", "1"] })).init?.status).toBe(409);
+    expect((await runOf(leagueId, runId)).weekRuns).toHaveLength(2);
+  });
+
+  it("keeps a past league's schedules read-only", async () => {
+    const { leagueId, runId } = await solvedRun();
+    await startSync(
+      { request: form(`http://localhost/leagues/${leagueId}`, { intent: "markPast" }), params: { leagueId } },
+      deps(),
+    );
+
+    const refused = refusal(await edit(leagueId, runId, { intent: "swapGames", game: ["0", "1"] }));
+    expect(refused.init?.status).toBe(403);
+    expect((await runOf(leagueId, runId)).weekRuns).toHaveLength(1);
+    renderReview(await runOf(leagueId, runId), leagueId, runId);
+    expect(await screen.findByRole("table", { name: "Field by timeslot" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Swap games" })).not.toBeInTheDocument();
   });
 });

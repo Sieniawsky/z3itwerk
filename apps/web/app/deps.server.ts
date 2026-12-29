@@ -1,8 +1,12 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
+  parseScoreRequest,
+  parseScoreResult,
   parseSolveProblem,
   parseSolveResult,
+  type ScoreRequest,
+  type ScoreResult,
   type SolveProblem,
   type SolveResult,
 } from "@z3itwerk/schema";
@@ -13,6 +17,8 @@ export type AppDeps = {
   startSync: (syncId: string) => Promise<void>;
   /** Starts a running Run in the background; it must not wait for the Run to finish. */
   startRun: (runId: string) => Promise<void>;
+  /** Scores a Schedule with the engine and lists the Hard rules it breaks. */
+  score: (request: ScoreRequest) => Promise<ScoreResult>;
   databaseUrl: string;
   passwordHash: string;
   sessionSecret: string;
@@ -26,12 +32,17 @@ export async function productionDeps(): Promise<AppDeps> {
     sessionSecret: process.env.SESSION_SECRET ?? (await readSecret(process.env.SESSION_SECRET_ID)),
     startSync: async (syncId) => invokeInBackground((await sstLinks()).SyncWorker.name, { syncId }),
     startRun: async (runId) => invokeInBackground((await sstLinks()).RunWorker.name, { runId }),
+    score: async (request) => parseScoreResult(await callEngine(parseScoreRequest(request))),
   };
 }
 
 /** The engine the run worker calls: the Engine Lambda, or the solver CLI under `sst dev`. */
 export function engine(): (problem: SolveProblem) => Promise<SolveResult> {
-  return process.env.ENGINE === "subprocess" ? solveViaSubprocess : solveViaLambda;
+  return async (problem) => parseSolveResult(await callEngine(parseSolveProblem(problem)));
+}
+
+function callEngine(payload: SolveProblem | ScoreRequest): Promise<unknown> {
+  return process.env.ENGINE === "subprocess" ? callViaSubprocess(payload) : callViaLambda(payload);
 }
 
 async function invokeInBackground(functionName: string, payload: object): Promise<void> {
@@ -100,23 +111,21 @@ export async function readSecret(id: string | undefined): Promise<string> {
   return response.SecretString;
 }
 
-async function solveViaLambda(problem: SolveProblem): Promise<SolveResult> {
-  const parsed = parseSolveProblem(problem);
+async function callViaLambda(payload: object): Promise<unknown> {
   const { InvokeCommand, LambdaClient } = await import("@aws-sdk/client-lambda");
   const engine = (await sstLinks()).Engine;
   const response = await new LambdaClient({}).send(
     new InvokeCommand({
       FunctionName: engine.name,
-      Payload: Buffer.from(JSON.stringify(parsed)),
+      Payload: Buffer.from(JSON.stringify(payload)),
     }),
   );
-  const payload = Buffer.from(response.Payload ?? []).toString();
-  if (response.FunctionError) throw new Error(payload || response.FunctionError);
-  return parseSolveResult(JSON.parse(payload));
+  const output = Buffer.from(response.Payload ?? []).toString();
+  if (response.FunctionError) throw new Error(output || response.FunctionError);
+  return JSON.parse(output);
 }
 
-function solveViaSubprocess(problem: SolveProblem): Promise<SolveResult> {
-  const parsed = parseSolveProblem(problem);
+function callViaSubprocess(payload: object): Promise<unknown> {
   const solverDir = fileURLToPath(new URL("../../../services/solver", import.meta.url));
   return new Promise((resolve, reject) => {
     const child = spawn("uv", ["run", "--directory", solverDir, "python", "-m", "solver.local"], {
@@ -139,11 +148,11 @@ function solveViaSubprocess(problem: SolveProblem): Promise<SolveResult> {
         return;
       }
       try {
-        resolve(parseSolveResult(JSON.parse(stdout)));
+        resolve(JSON.parse(stdout));
       } catch (error) {
         reject(error);
       }
     });
-    child.stdin.end(JSON.stringify(parsed));
+    child.stdin.end(JSON.stringify(payload));
   });
 }
