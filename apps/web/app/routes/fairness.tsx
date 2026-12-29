@@ -8,7 +8,7 @@ import { findLeague } from "../leagues.server";
 import { readAuthenticated } from "../session.server";
 import { Panel } from "../shell";
 
-type Args = { request: Request; params: { leagueId?: string; backtestId?: string } };
+type Args = { request: Request; params: { leagueId?: string; backtestId?: string; seed?: string } };
 
 export async function loader(args: Args, deps?: AppDeps) {
   const resolved = deps ?? (await productionDeps());
@@ -18,21 +18,21 @@ export async function loader(args: Args, deps?: AppDeps) {
   if (!league) throw data("League not found", { status: 404 });
   const backtestId = args.params.backtestId ?? null;
   const report = backtestId
-    ? await backtestFairness(resolved.databaseUrl, league.id, backtestId, league.blowoutThreshold)
+    ? await backtestFairness(resolved.databaseUrl, league.id, backtestId, args.params.seed ?? "", league.blowoutThreshold)
     : await fairness(resolved.databaseUrl, league.id, league.blowoutThreshold);
   if (backtestId && !report) throw data("Backtest not found", { status: 404 });
-  return { league, backtestId, leagueName: report?.leagueName ?? null, teams: report?.teams ?? [] };
+  return { league, backtestId, seed: args.params.seed ?? null, leagueName: report?.leagueName ?? null, teams: report?.teams ?? [] };
 }
 
 export default function FairnessPage() {
-  const { league, backtestId, teams } = useLoaderData<typeof loader>();
+  const { league, backtestId, seed, teams } = useLoaderData<typeof loader>();
   const fields = [...new Set(teams.flatMap((team) => Object.keys(team.fields)))].sort();
   const ratings = teams.flatMap((team) => team.history.map((point) => point.rating));
   const range = { min: Math.min(...ratings), max: Math.max(...ratings) };
   return (
     <>
       <Heading as="h1" size="8" mb="4">
-        Fairness{backtestId ? ` · Backtest ${backtestId}` : ""}
+        Fairness{backtestId ? ` · Backtest ${backtestId}, seed ${seed}` : ""}
       </Heading>
       {teams.length ? (
         <Panel title="Per team">

@@ -21,8 +21,11 @@ export type AppDeps = {
   startSync: (syncId: string) => Promise<void>;
   /** Starts a running Run in the background; it must not wait for the Run to finish. */
   startRun: (runId: string) => Promise<void>;
-  /** Starts a running Backtest's Step Functions workflow over its weeks; it must not wait for the Backtest to finish. */
-  startBacktest: (backtestId: string, weeks: number) => Promise<void>;
+  /**
+   * Starts a running Backtest's Step Functions workflow: its Seeds in parallel, each over its weeks in order. It must
+   * not wait for the Backtest to finish.
+   */
+  startBacktest: (backtestId: string, seeds: number[], weeks: number) => Promise<void>;
   /** Scores a Schedule with the engine and lists the Hard rules it breaks. */
   score: (request: ScoreRequest) => Promise<ScoreResult>;
   databaseUrl: string;
@@ -38,12 +41,12 @@ export async function productionDeps(): Promise<AppDeps> {
     sessionSecret: process.env.SESSION_SECRET ?? (await readSecret(process.env.SESSION_SECRET_ID)),
     startSync: async (syncId) => invokeInBackground((await sstLinks()).SyncWorker.name, { syncId }),
     startRun: async (runId) => invokeInBackground((await sstLinks()).RunWorker.name, { runId }),
-    startBacktest: async (backtestId, weeks) => {
+    startBacktest: async (backtestId, seeds, weeks) => {
       const { SFNClient, StartExecutionCommand } = await import("@aws-sdk/client-sfn");
       await new SFNClient({}).send(
         new StartExecutionCommand({
           stateMachineArn: process.env.BACKTEST_STATE_MACHINE_ARN,
-          input: JSON.stringify({ backtestId, weeks }),
+          input: JSON.stringify({ backtestId, seeds, weeks }),
         }),
       );
     },
