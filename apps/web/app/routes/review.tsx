@@ -5,8 +5,8 @@ import type { AppDeps } from "../deps.server";
 import { productionDeps } from "../deps.server";
 import { findLeague } from "../leagues.server";
 import { usePollWhile } from "../poll";
-import type { Game } from "@z3itwerk/schema";
-import { createEdit, findRun, listWeekRuns, type Run, type RunSummary } from "../runs.server";
+import type { Diagnostics, Game } from "@z3itwerk/schema";
+import { createEdit, findRun, listWeekRuns, tucWeek, type Run, type RunSummary } from "../runs.server";
 import { readAuthenticated } from "../session.server";
 import { Field, Panel } from "../shell";
 import { softGoals } from "../soft-goals";
@@ -21,7 +21,12 @@ export async function loader(args: Args, deps?: AppDeps) {
   if (!league) throw data("League not found", { status: 404 });
   const run = await findRun(resolved.databaseUrl, league.id, args.params.runId ?? "");
   if (!run) throw data("Run not found", { status: 404 });
-  return { league, run, weekRuns: await listWeekRuns(resolved.databaseUrl, league.id, run.targetWeek) };
+  return {
+    league,
+    run,
+    weekRuns: await listWeekRuns(resolved.databaseUrl, league.id, run.targetWeek),
+    tucWeek: await tucWeek(resolved.databaseUrl, league, run.targetWeek, resolved.score),
+  };
 }
 
 /** Saves a swap of two games' slots, or of two teams' places, as a new schedule made from this one. */
@@ -84,8 +89,43 @@ const subScores = [
   ["fieldBalance", "Field balance"],
 ] as const;
 
+function Explanation({ diagnostics }: { diagnostics: Diagnostics }) {
+  return (
+    <ul className="explanation">
+      {diagnostics.explanation.map((statement) => (
+        <li key={statement}>{statement}</li>
+      ))}
+    </ul>
+  );
+}
+
+function DiagnosticsTable({ diagnostics, caption = "Diagnostics" }: { diagnostics: Diagnostics; caption?: string }) {
+  return (
+    <Table.Root size="1" mt="3">
+      <caption>{caption}</caption>
+      <Table.Body>
+        <Table.Row>
+          <Table.RowHeaderCell>Rating gap (mean, min, max)</Table.RowHeaderCell>
+          <Table.Cell>
+            {diagnostics.ratingGaps.mean}, {diagnostics.ratingGaps.min}, {diagnostics.ratingGaps.max}
+          </Table.Cell>
+        </Table.Row>
+        <Table.Row>
+          <Table.RowHeaderCell>Rematches</Table.RowHeaderCell>
+          <Table.Cell>{diagnostics.rematches}</Table.Cell>
+        </Table.Row>
+        <Table.Row>
+          <Table.RowHeaderCell>Expected blowouts</Table.RowHeaderCell>
+          <Table.Cell>{diagnostics.expectedBlowouts}</Table.Cell>
+        </Table.Row>
+      </Table.Body>
+    </Table.Root>
+  );
+}
+
 export default function ReviewPage() {
-  const { league, run, weekRuns } = useLoaderData<typeof loader>();
+  const { league, run, weekRuns, tucWeek } = useLoaderData<typeof loader>();
+  const matched = weekRuns.find((other) => other.id === tucWeek?.matchedRunId);
   const actionData = useActionData<typeof action>();
   usePollWhile(run.status === "running");
   const { problem, result } = run;
@@ -298,37 +338,62 @@ export default function ReviewPage() {
                 )}
               </Table.Row>
             ))}
+            {tucWeek?.result ? (
+              <Table.Row>
+                <Table.RowHeaderCell>
+                  TUC ({matched ? `matches ${scheduleName(matched)}` : "diverged"})
+                </Table.RowHeaderCell>
+                <Table.Cell />
+                <Table.Cell className="meter">{tucWeek.result.score.value}</Table.Cell>
+                {subScores.map(([key]) => (
+                  <Table.Cell key={key}>{tucWeek.result!.score.subScores[key]}</Table.Cell>
+                ))}
+              </Table.Row>
+            ) : null}
           </Table.Body>
         </Table.Root>
       </Panel>
 
+      {tucWeek ? (
+        <Panel title="TUC week" className="panel-spaced">
+          <Text as="p" mb="3">
+            {matched ? (
+              <>
+                TUC's week {tucWeek.week} matches{" "}
+                {matched.id === run.id ? (
+                  "this schedule"
+                ) : (
+                  <Link to={`/leagues/${league.id}/runs/${matched.id}`}>{scheduleName(matched)}</Link>
+                )}
+                .
+              </>
+            ) : (
+              <>Diverged: TUC's week {tucWeek.week} differs from every stored schedule.</>
+            )}
+          </Text>
+          {tucWeek.result ? (
+            <>
+              <Explanation diagnostics={tucWeek.result.diagnostics} />
+              <DiagnosticsTable diagnostics={tucWeek.result.diagnostics} caption="TUC week diagnostics" />
+              {tucWeek.result.brokenRules.length ? (
+                <Text as="p" mt="3">
+                  It breaks hard rules: {tucWeek.result.brokenRules.join(", ")}.
+                </Text>
+              ) : null}
+            </>
+          ) : (
+            <Text as="p" color="gray">
+              The engine could not score it. {tucWeek.scoreError}
+            </Text>
+          )}
+        </Panel>
+      ) : null}
+
       {diagnostics ? (
         <Grid columns={{ initial: "1", md: "2" }} gap="5" className="panel-spaced">
           <Panel title="Explanation">
-            <ul className="explanation">
-              {diagnostics.explanation.map((statement) => (
-                <li key={statement}>{statement}</li>
-              ))}
-            </ul>
-            <Table.Root size="1" mt="3">
-              <caption>Diagnostics</caption>
-              <Table.Body>
-                <Table.Row>
-                  <Table.RowHeaderCell>Rating gap (mean, min, max)</Table.RowHeaderCell>
-                  <Table.Cell>
-                    {diagnostics.ratingGaps.mean}, {diagnostics.ratingGaps.min}, {diagnostics.ratingGaps.max}
-                  </Table.Cell>
-                </Table.Row>
-                <Table.Row>
-                  <Table.RowHeaderCell>Rematches</Table.RowHeaderCell>
-                  <Table.Cell>{diagnostics.rematches}</Table.Cell>
-                </Table.Row>
-                <Table.Row>
-                  <Table.RowHeaderCell>Expected blowouts</Table.RowHeaderCell>
-                  <Table.Cell>{diagnostics.expectedBlowouts}</Table.Cell>
-                </Table.Row>
-              </Table.Body>
-            </Table.Root>
+            <Explanation diagnostics={diagnostics} />
+            <DiagnosticsTable diagnostics={diagnostics} />
           </Panel>
           <Panel title="Timeslots">
             <Table.Root size="1" className="dense">

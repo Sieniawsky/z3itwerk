@@ -108,6 +108,22 @@ export async function createRun(
   snapshotId: string,
   settings: RunSettings,
 ): Promise<string> {
+  const problem = await buildProblem(databaseUrl, league, snapshotId, settings);
+  const { rows } = await poolFor(databaseUrl).query<{ id: string }>(
+    `INSERT INTO runs (league_id, snapshot_id, target_week, schema_version, problem, status)
+     VALUES ($1, $2, $3, $4, $5, 'running') RETURNING id::text`,
+    [league.id, snapshotId, settings.targetWeek, problem.schemaVersion, problem],
+  );
+  return rows[0]!.id;
+}
+
+/** The engine input for the Target week, built only from the given Sync snapshot (ADR-0002). */
+async function buildProblem(
+  databaseUrl: string,
+  league: League,
+  snapshotId: string,
+  settings: RunSettings,
+): Promise<SolveProblem> {
   const pool = poolFor(databaseUrl);
   const { rows: teams } = await pool.query<{ tucId: string; name: string; rating: number }>(
     `SELECT tuc_team_id::text AS "tucId", name, rating FROM snapshot_teams WHERE snapshot_id = $1 ORDER BY name`,
@@ -132,7 +148,7 @@ export async function createRun(
       ? seen
       : Array.from({ length: league.fieldCount }, (_, index) => `Field ${index + 1}`);
   const constraints = await constraintsFor(databaseUrl, league.id, settings.targetWeek);
-  const problem = parseSolveProblem({
+  return parseSolveProblem({
     schemaVersion: "3",
     teams: teams.map((team) => ({ name: team.name, rating: team.rating })),
     fields,
@@ -152,12 +168,6 @@ export async function createRun(
     weights: settings.weights,
     settings: { timeLimitSeconds: settings.timeLimitSeconds, seed, singleThread: settings.singleThread },
   });
-  const { rows } = await pool.query<{ id: string }>(
-    `INSERT INTO runs (league_id, snapshot_id, target_week, schema_version, problem, status)
-     VALUES ($1, $2, $3, $4, $5, 'running') RETURNING id::text`,
-    [league.id, snapshotId, settings.targetWeek, problem.schemaVersion, problem],
-  );
-  return rows[0]!.id;
 }
 
 /** Solves a Run that createRun recorded and stores its schedule or infeasibility report. */
@@ -254,4 +264,75 @@ export async function createEdit(
     [parent.id, result],
   );
   return rows[0]!.id;
+}
+
+export type TucWeek = {
+  week: number;
+  /** The first stored Schedule for the week with exactly TUC's games; null when the week has Diverged. */
+  matchedRunId: string | null;
+  /** The engine's score of TUC's games; null, with the reason, when it could not score them. */
+  result: ScoreResult | null;
+  scoreError: string | null;
+};
+
+/**
+ * The week as the league's latest Sync snapshot has it in TUC, compared with the week's stored Schedules, oldest
+ * first; null when TUC has no games for it. A Schedule matches when every Game has the same Slot and Matchup.
+ */
+export async function tucWeek(
+  databaseUrl: string,
+  league: League,
+  week: number,
+  score: (request: ScoreRequest) => Promise<ScoreResult>,
+): Promise<TucWeek | null> {
+  const snapshot = await latestSnapshot(databaseUrl, league.id);
+  if (!snapshot) return null;
+  const pool = poolFor(databaseUrl);
+  const { rows: games } = await pool.query<Game>(
+    `SELECT g.field, g.timeslot, json_build_array(coalesce(h.name, g.home_team_id::text),
+       coalesce(a.name, g.away_team_id::text)) AS teams
+     FROM snapshot_games g
+     LEFT JOIN snapshot_teams h ON h.snapshot_id = g.snapshot_id AND h.tuc_team_id = g.home_team_id
+     LEFT JOIN snapshot_teams a ON a.snapshot_id = g.snapshot_id AND a.tuc_team_id = g.away_team_id
+     WHERE g.snapshot_id = $1 AND g.week = $2 ORDER BY g.timeslot, g.field`,
+    [snapshot.id, week],
+  );
+  if (!games.length) return null;
+  const { rows: schedules } = await pool.query<{ id: string; games: Game[] }>(
+    `SELECT id::text, result->'games' AS games FROM runs
+     WHERE league_id = $1 AND target_week = $2 AND result ? 'games' ORDER BY id`,
+    [league.id, week],
+  );
+  const key = (list: Game[]) =>
+    list.map((game) => JSON.stringify([game.timeslot, game.field, [...game.teams].sort()])).sort().join("\n");
+  const tuc = key(games);
+  const matchedRunId = schedules.find((schedule) => key(schedule.games) === tuc)?.id ?? null;
+
+  // shortcut: cached per snapshot, so a later change to Manual constraints or the rating window doesn't re-score.
+  const cached = await pool.query<{ result: ScoreResult }>(
+    "SELECT result FROM tuc_week_scores WHERE snapshot_id = $1 AND week = $2",
+    [snapshot.id, week],
+  );
+  let result = cached.rows[0]?.result ?? null;
+  let scoreError: string | null = null;
+  if (!result) {
+    try {
+      const problem = await buildProblem(databaseUrl, league, snapshot.id, {
+        targetWeek: week,
+        ratingWindow: league.ratingWindow,
+        timeLimitSeconds: defaultTimeLimitSeconds,
+        singleThread: false,
+        weights: league.weights,
+      });
+      result = await score({ schemaVersion: "3", problem, games: games as ScoreRequest["games"] });
+      await pool.query(
+        "INSERT INTO tuc_week_scores (snapshot_id, week, result) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+        [snapshot.id, week, result],
+      );
+    } catch (error) {
+      // Unscored this time; the next view tries again.
+      scoreError = (error as Error).message;
+    }
+  }
+  return { week, matchedRunId, result, scoreError };
 }
