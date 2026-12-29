@@ -27,6 +27,8 @@ export type SyncedGame = {
   field: string;
   homeTeamId: number;
   awayTeamId: number;
+  /** A playoff game's bracket position (e.g. "A-1") or, in the final Playoff week, its placement ("1st"); null in the Regular season. */
+  label: string | null;
   /** Null for a game whose score is not entered yet. */
   result: SyncedResult | null;
 };
@@ -105,8 +107,8 @@ export async function sync(
     }
     const slot = cells.eq(1).find('a[href*="games/view?game="]');
     if (!slot.length || !dates.length) continue;
-    // An unpopulated playoff game names its teams in plain text ("A1 [1st seed]", "Winner of game A-1"), with no link.
-    // shortcut: such games are skipped until both teams are known; Playoff runs (#23) need them, with the label in cell 0.
+    // An unpopulated playoff game names its teams in plain text ("A1 [1st seed]", "Winner of game A-1"), with no link,
+    // so it arrives once TUC fills in both teams.
     const home = cells.eq(3).find('a[id^="teams_team_"]');
     const away = cells.eq(4).find('a[id^="teams_team_"]');
     if (!home.length || !away.length) continue;
@@ -123,6 +125,7 @@ export async function sync(
       field,
       homeTeamId,
       awayTeamId: teamId(away.attr("id")),
+      label: cells.first().text().trim() || null,
       result: await result(cells.eq(5).text(), () => ratingPoints(get, tucId, homeTeamId)),
     });
   }

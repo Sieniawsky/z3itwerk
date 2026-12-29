@@ -125,6 +125,7 @@ describe("sync", () => {
       field: "LAM C",
       homeTeamId: 10428,
       awayTeamId: 10448,
+      label: null,
       result: { homeScore: 17, awayScore: 18, isDefault: false, homeRatingPoints: -6 },
     });
     // Defaults and unentered scores carry no rating points, so their game pages are never fetched.
@@ -177,10 +178,35 @@ describe("sync", () => {
       field: "LAM C",
       homeTeamId: 10722,
       awayTeamId: 10721,
+      label: null,
       result: null,
     });
     // "A1 [1st seed]", "Winner of game A-5": no team links, so weeks 7 to 9 have no games yet.
     expect(league.games.filter((game) => game.week > 6)).toEqual([]);
+  });
+
+  it("labels each playoff game with its bracket position or placement once its teams are known", async () => {
+    const pages = withGamePages(
+      {
+        [`${tuc}/leagues/view?league=863`]: page("playoffs/populated/league-view.html"),
+        [`${tuc}/leagues/schedule?league=863`]: page("playoffs/populated/league-schedule.html"),
+      },
+      "863",
+      () => page("playoffs/populated/game-playoff.html"),
+    );
+
+    const league = await sync(`${tuc}/leagues/view?league=863`, credentials, fakeTuc(pages).fetch);
+
+    expect(league.games).toHaveLength(165);
+    expect(league.games.find((game) => game.tucId === 54115)).toMatchObject({ week: 9, label: "A-1" });
+    expect(league.games.find((game) => game.tucId === 54123)).toMatchObject({
+      week: 11,
+      date: "2026-01-26",
+      timeslot: "20:00",
+      field: "LAM B",
+      label: "1st",
+    });
+    expect(league.games.filter((game) => game.week < 9).every((game) => game.label === null)).toBe(true);
   });
 
   it("refuses a URL that is not a TUC league", async () => {
