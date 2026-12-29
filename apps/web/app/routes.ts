@@ -12,6 +12,7 @@ export default [
     route("fairness", "routes/fairness.tsx"),
     route("generate", "routes/generate.tsx"),
     route("runs/:runId", "routes/review.tsx"),
+    route("weeks/:week", "routes/week.tsx"),
     route("backtests", "routes/backtests.tsx"),
     route("backtests/:backtestId", "routes/backtest.tsx"),
     // A Backtest Seed's weeks and season in the same Review and Fairness views as live ones.

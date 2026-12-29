@@ -1,10 +1,11 @@
 import { Heading, Table, Text } from "@radix-ui/themes";
-import { data, redirect, useLoaderData } from "react-router";
+import { Link, data, redirect, useLoaderData } from "react-router";
 import { prepareDatabase } from "../db.server";
 import type { AppDeps } from "../deps.server";
 import { productionDeps } from "../deps.server";
 import { backtestFairness, fairness } from "../fairness.server";
 import { findLeague } from "../leagues.server";
+import { tucWeeks } from "../runs.server";
 import { readAuthenticated } from "../session.server";
 import { Panel } from "../shell";
 
@@ -21,11 +22,18 @@ export async function loader(args: Args, deps?: AppDeps) {
     ? await backtestFairness(resolved.databaseUrl, league.id, backtestId, args.params.seed ?? "", league.blowoutThreshold)
     : await fairness(resolved.databaseUrl, league.id, league.blowoutThreshold);
   if (backtestId && !report) throw data("Backtest not found", { status: 404 });
-  return { league, backtestId, seed: args.params.seed ?? null, leagueName: report?.leagueName ?? null, teams: report?.teams ?? [] };
+  return {
+    league,
+    backtestId,
+    seed: args.params.seed ?? null,
+    leagueName: report?.leagueName ?? null,
+    teams: report?.teams ?? [],
+    weeks: backtestId ? [] : await tucWeeks(resolved.databaseUrl, league.id),
+  };
 }
 
 export default function FairnessPage() {
-  const { league, backtestId, seed, teams } = useLoaderData<typeof loader>();
+  const { league, backtestId, seed, teams, weeks } = useLoaderData<typeof loader>();
   const fields = [...new Set(teams.flatMap((team) => Object.keys(team.fields)))].sort();
   const ratings = teams.flatMap((team) => team.history.map((point) => point.rating));
   const range = { min: Math.min(...ratings), max: Math.max(...ratings) };
@@ -34,6 +42,17 @@ export default function FairnessPage() {
       <Heading as="h1" size="8" mb="4">
         Fairness{backtestId ? ` · Backtest ${backtestId}, seed ${seed}` : ""}
       </Heading>
+      {weeks.length ? (
+        <nav aria-label="TUC weeks" className="panel-spaced">
+          <Text size="2">Score a TUC week: </Text>
+          {weeks.map((week, index) => (
+            <span key={week}>
+              {index ? " · " : ""}
+              <Link to={`/leagues/${league.id}/weeks/${week}`}>Week {week}</Link>
+            </span>
+          ))}
+        </nav>
+      ) : null}
       {teams.length ? (
         <Panel title="Per team">
           <Text as="p" size="2" color="gray" mb="3">
