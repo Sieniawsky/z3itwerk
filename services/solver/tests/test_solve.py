@@ -526,3 +526,141 @@ def test_the_manual_constraints_weight_decides_whether_a_costly_soft_constraint_
     games = solve(problem)["games"]
 
     assert any(sorted(g["teams"]) == ["Team 1", "Team 9"] for g in games) == kept
+
+
+def rotating_history(weeks: int) -> list[dict]:
+    """30 teams over `weeks` weeks, six new teams at 11pm each week, so 11pm counts stay within one."""
+    slots = [(t, f) for t in TIMESLOTS for f in FIELDS]
+    history = []
+    for w in range(1, weeks + 1):
+        order = [(i + 6 * w) % 30 for i in range(30)]  # the last six are this week's 11pm teams
+        for k, (t, f) in enumerate(slots):
+            history.append({"week": w, "field": f, "timeslot": t, "teams": [f"Team {order[2 * k] + 1}", f"Team {order[2 * k + 1] + 1}"]})
+    return history
+
+
+def playoff_week(fixed: list[dict], history: list[dict], week: int, regular_weeks: int, pins: list[dict] | None = None, **shape) -> dict:
+    teams = sorted({name for game in fixed for name in game["teams"]}, key=lambda n: int(n.split()[-1]))
+    return league([1500] * len(teams), 0, history, week, regular_weeks) | {
+        "teams": [{"name": n, "rating": 1500 + 10 * i} for i, n in enumerate(teams)],
+        "fixedMatchups": fixed,
+        "playoffPins": pins or [],
+    } | shape
+
+
+def apply_swaps(games: list[dict], swaps: list[dict]) -> list[dict]:
+    games = [dict(game) for game in games]
+    for swap in swaps:
+        a, b = (next(g for g in games if sorted(g["teams"]) == sorted(s["teams"])) for s in swap["games"])
+        a["field"], a["timeslot"], b["field"], b["timeslot"] = b["field"], b["timeslot"], a["field"], a["timeslot"]
+    return games
+
+
+def as_set(games: list[dict]) -> set:
+    return {(g["field"], g["timeslot"], frozenset(g["teams"])) for g in games}
+
+
+def test_a_playoff_run_keeps_tucs_matchups_honours_pins_and_balances_11pm():
+    # After nine weeks Teams 25–30 have had one 11pm game and the rest two. The bracket pairs those six among
+    # themselves, but TUC has them at 7pm; 1st and 9th place games are pinned away from their TUC slots.
+    slots = [(t, f) for t in TIMESLOTS for f in FIELDS]
+    fixed = [
+        {"field": slots[(k + 3) % 15][1], "timeslot": slots[(k + 3) % 15][0], "teams": [f"Team {2 * k + 1}", f"Team {2 * k + 2}"], "placement": 2 * k + 1}
+        for k in range(15)
+    ]
+    pins = [{"placement": 1, "field": "Field 2", "timeslot": "20:00"}, {"placement": 9, "field": "Field 1", "timeslot": "21:00"}]
+    problem = playoff_week(fixed, rotating_history(9), 10, 7, pins)
+
+    result = solve(problem)
+
+    SolveResult.model_validate(result)
+    games = result["games"]
+    assert {frozenset(g["teams"]) for g in games} == {frozenset(g["teams"]) for g in fixed}, "matchups are fixed"
+    assert sorted((g["field"], g["timeslot"]) for g in games) == sorted((f, t) for t, f in slots)
+    at = {frozenset(g["teams"]): (g["field"], g["timeslot"]) for g in games}
+    assert at[frozenset(["Team 1", "Team 2"])] == ("Field 2", "20:00"), "1st place pin"
+    assert at[frozenset(["Team 9", "Team 10"])] == ("Field 1", "21:00"), "9th place pin"
+    assert {n for g in games if g["timeslot"] == "23:00" for n in g["teams"]} == {f"Team {i}" for i in range(25, 31)}
+    assert as_set(apply_swaps(fixed, result["swaps"])) == as_set(games), "the swaps turn TUC's week into the schedule"
+    assert result["scoreChange"] > 0
+
+
+def tiny_playoff(matchups: list[tuple[str, str]], history_at_11: tuple[str, str]) -> dict:
+    """Four teams, one field, 10pm and 11pm; week 1 is the Regular season, week 2 a Playoff week as TUC has it."""
+    (a, b), (c, d) = matchups
+    late = sorted(set(f"Team {i}" for i in range(1, 5)) - set(history_at_11), key=lambda n: n[-1])
+    history = [
+        {"week": 1, "field": "Field 1", "timeslot": "22:00", "teams": late},
+        {"week": 1, "field": "Field 1", "timeslot": "23:00", "teams": list(history_at_11)},
+    ]
+    fixed = [
+        {"field": "Field 1", "timeslot": "22:00", "teams": [a, b]},
+        {"field": "Field 1", "timeslot": "23:00", "teams": [c, d]},
+    ]
+    return playoff_week(fixed, history, 2, 1, fields=["Field 1"], timeslots=["22:00", "23:00"])
+
+
+def test_no_swaps_needed_when_tucs_week_already_scores_best():
+    # Teams 3 and 4 played at 11pm in week 1, and TUC already has Teams 1 and 2 there.
+    problem = tiny_playoff([("Team 3", "Team 4"), ("Team 1", "Team 2")], ("Team 3", "Team 4"))
+
+    result = solve(problem)
+
+    assert as_set(result["games"]) == as_set(problem["fixedMatchups"])
+    assert result["swaps"] == []
+    assert result["scoreChange"] == 0
+
+
+def test_one_swap_moves_the_teams_owed_11pm_there():
+    problem = tiny_playoff([("Team 1", "Team 2"), ("Team 3", "Team 4")], ("Team 3", "Team 4"))
+
+    result = solve(problem)
+
+    assert {n for g in result["games"] if g["timeslot"] == "23:00" for n in g["teams"]} == {"Team 1", "Team 2"}
+    [swap] = result["swaps"]
+    assert as_set(swap["games"]) == as_set(problem["fixedMatchups"])
+    assert as_set(apply_swaps(problem["fixedMatchups"], result["swaps"])) == as_set(result["games"])
+
+
+def test_when_fixed_matchups_make_11pm_balance_impossible_the_run_succeeds_and_names_the_teams_out_of_balance():
+    # Teams 1 and 2 played at 11pm in week 1, and the bracket pairs each with a team that did not.
+    problem = tiny_playoff([("Team 1", "Team 3"), ("Team 2", "Team 4")], ("Team 1", "Team 2"))
+
+    result = solve(problem)
+
+    assert "games" in result
+    statement = next(s for s in result["diagnostics"]["explanation"] if s.startswith("Out of 11pm balance"))
+    at_11 = next(g["teams"] for g in result["games"] if g["timeslot"] == "23:00")
+    owed_twice = next(n for n in at_11 if n in ("Team 1", "Team 2"))
+    never = ({"Team 3", "Team 4"} - set(at_11)).pop()
+    assert statement == f"Out of 11pm balance: {', '.join(sorted([f'{owed_twice} has 2', f'{never} has 0'], key=lambda s: s.split()[1]))}; every team should have 1."
+
+
+def test_a_pin_holds_over_11pm_balance():
+    problem = tiny_playoff([("Team 3", "Team 4"), ("Team 1", "Team 2")], ("Team 3", "Team 4"))
+    problem["fixedMatchups"][0]["placement"] = 1
+    problem["playoffPins"] = [{"placement": 1, "field": "Field 1", "timeslot": "23:00"}]
+
+    result = solve(problem)
+
+    assert {"field": "Field 1", "timeslot": "23:00", "teams": ["Team 3", "Team 4"]} in result["games"]
+
+
+def test_score_lists_broken_fixed_matchups_and_pins_for_a_hand_edit():
+    problem = tiny_playoff([("Team 3", "Team 4"), ("Team 1", "Team 2")], ("Team 3", "Team 4"))
+    problem["fixedMatchups"][0]["placement"] = 1
+    problem["playoffPins"] = [{"placement": 1, "field": "Field 1", "timeslot": "22:00"}]
+    games = [
+        {"field": "Field 1", "timeslot": "22:00", "teams": ["Team 1", "Team 4"]},
+        {"field": "Field 1", "timeslot": "23:00", "teams": ["Team 3", "Team 2"]},
+    ]
+
+    assert scored(problem, games)["brokenRules"] == ["Fixed matchups", "Playoff pin: 1st place game on Field 1 at 22:00"]
+
+
+def test_rejects_fixed_matchups_that_leave_a_team_out():
+    problem = tiny_playoff([("Team 3", "Team 4"), ("Team 1", "Team 2")], ("Team 3", "Team 4"))
+    problem["fixedMatchups"].pop()
+
+    with pytest.raises(ValueError, match="bracket not populated"):
+        solve(problem)

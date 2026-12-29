@@ -107,9 +107,13 @@ export interface SolveProblem {
   constraints: ManualConstraint[];
   weights: Weights;
   /**
-   * The League's Playoff pins, which apply only when the Target week is the final Playoff week.
+   * The League's Playoff pins, present only when the Target week is the final Playoff week: each fixes the Fixed matchup with its placement to one Slot.
    */
   playoffPins?: PlayoffPin[];
+  /**
+   * Present for a Playoff run only: the Playoff week's games as TUC has them. Their Matchups are fixed and the Rating window does not apply.
+   */
+  fixedMatchups?: FixedMatchup[];
   settings: SolveSettings;
 }
 /**
@@ -274,6 +278,25 @@ export interface Weights {
   manualConstraints: number;
 }
 /**
+ * A Playoff week's Game as TUC has it: its Matchup is fixed, and only its Slot can change.
+ *
+ * This interface was referenced by `SolveContract`'s JSON-Schema
+ * via the `definition` "FixedMatchup".
+ */
+export interface FixedMatchup {
+  field: string;
+  timeslot: string;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  teams: [string, string];
+  /**
+   * The place a Placement game decides, from its TUC label (1 for 1st); absent for other games.
+   */
+  placement?: number;
+}
+/**
  * This interface was referenced by `SolveContract`'s JSON-Schema
  * via the `definition` "Game".
  */
@@ -299,6 +322,14 @@ export interface ScheduleResult {
   objective: Objective;
   score: ScheduleScore;
   diagnostics: Diagnostics;
+  /**
+   * A Playoff run's Swaps, in order, that turn TUC's week into this schedule. Empty when TUC's week keeps the pins and no swap improves the objective.
+   */
+  swaps?: Swap[];
+  /**
+   * A Playoff run's Schedule score minus that of TUC's week.
+   */
+  scoreChange?: number;
 }
 /**
  * The solver's weighted total over the Target week and the weeks it planned after it, and each Soft goal's share of it.
@@ -360,6 +391,19 @@ export interface Diagnostics {
    * The Explanation report: template-generated statements, never AI-generated.
    */
   explanation: string[];
+}
+/**
+ * An exchange of two Games' Slots: each game, at its Slot before the swap, moves to the other's.
+ *
+ * This interface was referenced by `SolveContract`'s JSON-Schema
+ * via the `definition` "Swap".
+ */
+export interface Swap {
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  games: [Game, Game];
 }
 /**
  * This interface was referenced by `SolveContract`'s JSON-Schema

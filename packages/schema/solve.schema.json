@@ -183,7 +183,14 @@
           "items": {
             "$ref": "#/$defs/PlayoffPin"
           },
-          "description": "The League's Playoff pins, which apply only when the Target week is the final Playoff week."
+          "description": "The League's Playoff pins, present only when the Target week is the final Playoff week: each fixes the Fixed matchup with its placement to one Slot."
+        },
+        "fixedMatchups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FixedMatchup"
+          },
+          "description": "Present for a Playoff run only: the Playoff week's games as TUC has them. Their Matchups are fixed and the Rating window does not apply."
         },
         "settings": {
           "$ref": "#/$defs/SolveSettings"
@@ -247,6 +254,17 @@
         },
         "diagnostics": {
           "$ref": "#/$defs/Diagnostics"
+        },
+        "swaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Swap"
+          },
+          "description": "A Playoff run's Swaps, in order, that turn TUC's week into this schedule. Empty when TUC's week keeps the pins and no swap improves the objective."
+        },
+        "scoreChange": {
+          "type": "number",
+          "description": "A Playoff run's Schedule score minus that of TUC's week."
         }
       }
     },
@@ -927,6 +945,58 @@
             "$ref": "#/$defs/Team"
           },
           "description": "Every Team with its Rating after the week, in the request's order."
+        }
+      }
+    },
+    "FixedMatchup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "field",
+        "timeslot",
+        "teams"
+      ],
+      "description": "A Playoff week's Game as TUC has it: its Matchup is fixed, and only its Slot can change.",
+      "properties": {
+        "field": {
+          "type": "string",
+          "minLength": 1
+        },
+        "timeslot": {
+          "type": "string",
+          "minLength": 1
+        },
+        "teams": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "placement": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The place a Placement game decides, from its TUC label (1 for 1st); absent for other games."
+        }
+      }
+    },
+    "Swap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "games"
+      ],
+      "description": "An exchange of two Games' Slots: each game, at its Slot before the swap, moves to the other's.",
+      "properties": {
+        "games": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Game"
+          },
+          "minItems": 2,
+          "maxItems": 2
         }
       }
     }

@@ -61,7 +61,7 @@ Steps 2–5 also run automatically (see **Automatic pipeline**). The scheduler t
 
 ### Playoff weeks
 
-In a playoff week the matchups come from the brackets that the scheduler creates and populates in Zuluru, and cannot change. Only slots (timeslot and field) can. Once a sync shows every game of a playoff week with both teams assigned, a **playoff run** keeps those matchups and reassigns their slots. Until then the week reports "bracket not populated". The result is a normal schedule, scored and diagnosed, plus the list of **swaps** that turns the current TUC week into it, for entry into Zuluru game by game. If no swap improves the schedule score, it says "no swaps needed".
+In a playoff week the matchups come from the brackets that the scheduler creates and populates in Zuluru, and cannot change. Only slots (timeslot and field) can. Once a sync shows every game of a playoff week with both teams assigned, a **playoff run** keeps those matchups and reassigns their slots. Until then the week reports "bracket not populated". The result is a normal schedule, scored and diagnosed, plus the list of **swaps** that turns the current TUC week into it, for entry into Zuluru game by game. If TUC's week keeps the playoff pins and no swap improves the solver's objective (which, unlike the schedule score, sees 11pm balance), it says "no swaps needed". Manual constraints on matchups don't apply, since the matchups are fixed.
 
 ## Data imported from TUC
 
