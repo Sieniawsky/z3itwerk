@@ -122,7 +122,7 @@ async function checkLeague(deps: PipelineDeps, league: Due, today: string): Prom
   }
   // 48 hours after game night ends at midnight.
   if (today >= addDays(date, 3)) {
-    const missing = synced.games.filter((game) => game.week === week && !game.result).length;
+    const missing = synced.games.filter((game) => game.week === week && !game.result && !game.cancelled).length;
     const games = missing === 1 ? "1 game" : `${missing} games`;
     return stop(deps, league, week, `${games} in week ${week} ${missing === 1 ? "is" : "are"} still not entered, 48 hours after game night.`);
   }
@@ -246,8 +246,8 @@ function batchEmail(appUrl: string, league: League, week: number, runs: BatchRun
 }
 
 /**
- * Games of Weeks before `week` whose score changed or was withdrawn since the Sync snapshot of the league's previous
- * check (or, before its first, the previous snapshot).
+ * Games of Weeks before `week` whose score changed or was withdrawn, or that were cancelled or uncancelled, since the
+ * Sync snapshot of the league's previous check (or, before its first, the previous snapshot).
  */
 async function correctedGames(databaseUrl: string, leagueId: string, week: number): Promise<string[]> {
   const { rows } = await poolFor(databaseUrl).query<{ game: string }>(
@@ -259,8 +259,9 @@ async function correctedGames(databaseUrl: string, leagueId: string, week: numbe
      LEFT JOIN snapshot_teams h ON h.snapshot_id = s.id AND h.tuc_team_id = c.home_team_id
      LEFT JOIN snapshot_teams a ON a.snapshot_id = s.id AND a.tuc_team_id = c.away_team_id
      WHERE s.id = (SELECT max(id) FROM sync_snapshots WHERE league_id = $1) AND c.week < $2
-       AND p.home_score IS NOT NULL
-       AND (c.home_score, c.away_score, c.is_default) IS DISTINCT FROM (p.home_score, p.away_score, p.is_default)
+       AND (p.home_score IS NOT NULL OR p.cancelled OR c.cancelled)
+       AND (c.home_score, c.away_score, c.is_default, c.cancelled)
+         IS DISTINCT FROM (p.home_score, p.away_score, p.is_default, p.cancelled)
      ORDER BY c.week, c.tuc_game_id`,
     [leagueId, week],
   );

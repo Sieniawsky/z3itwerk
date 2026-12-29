@@ -127,6 +127,7 @@ describe("sync", () => {
       awayTeamId: 10448,
       label: null,
       result: { homeScore: 17, awayScore: 18, isDefault: false, homeRatingPoints: -6 },
+      cancelled: false,
     });
     // Defaults and unentered scores carry no rating points, so their game pages are never fetched.
     expect(league.games.find((game) => game.tucId === 54851)).toMatchObject({
@@ -180,6 +181,7 @@ describe("sync", () => {
       awayTeamId: 10721,
       label: null,
       result: null,
+      cancelled: false,
     });
     // "A1 [1st seed]", "Winner of game A-5": no team links, so weeks 7 to 9 have no games yet.
     expect(league.games.filter((game) => game.week > 6)).toEqual([]);
@@ -207,6 +209,29 @@ describe("sync", () => {
       label: "1st",
     });
     expect(league.games.filter((game) => game.week < 9).every((game) => game.label === null)).toBe(true);
+  });
+
+  it("marks a game TUC cancelled as settled with no result, without fetching its game page", async () => {
+    const pages = withGamePages(
+      {
+        [`${tuc}/leagues/view?league=863`]: page("playoffs/populated/league-view.html"),
+        [`${tuc}/leagues/schedule?league=863`]: page("playoffs/populated/league-schedule.html"),
+      },
+      "863",
+      () => page("playoffs/populated/game-playoff.html"),
+    );
+    const { fetch, requested } = fakeTuc(pages);
+
+    const league = await sync(`${tuc}/leagues/view?league=863`, credentials, fetch);
+
+    const night = league.games.filter((game) => game.date === "2026-01-26");
+    // The fixture's night has 11 cancelled games and 4 not entered.
+    expect(night.filter((game) => game.cancelled)).toHaveLength(11);
+    expect(night.filter((game) => !game.cancelled && game.result === null)).toHaveLength(4);
+    expect(night.filter((game) => game.cancelled).every((game) => game.result === null)).toBe(true);
+    expect(league.games.find((game) => game.tucId === 54123)).toMatchObject({ cancelled: true, result: null });
+    expect(requested).not.toContain(`${tuc}/games/view?game=54123`);
+    expect(league.games.filter((game) => game.date !== "2026-01-26").some((game) => game.cancelled)).toBe(false);
   });
 
   it("refuses a URL that is not a TUC league", async () => {
@@ -254,6 +279,16 @@ describe("finalized weeks", () => {
   it("counts a default as a result, once the week's other scores are entered", async () => {
     const entered = page("completed/league-schedule.html").replaceAll("not entered", "5 - 3");
     expect(isFinalized(await completed(entered), 11)).toBe(true);
+  });
+
+  it("counts a cancelled game as settled, but still waits for a game not entered", async () => {
+    const games = await completed();
+    const cancelled = (game: (typeof games)[number]) => ({ ...game, result: null, cancelled: true });
+    // Week 11 has two games not entered: cancelling one leaves the other to wait for.
+    const pending = games.find((game) => game.week === 11 && game.result === null)!;
+    expect(isFinalized(games.map((game) => (game === pending ? cancelled(game) : game)), 11)).toBe(false);
+    expect(isFinalized(games.map((game) => (game.week === 11 && game.result === null ? cancelled(game) : game)), 11)).toBe(true);
+    expect(isFinalized(games.map((game) => (game.week === 11 ? cancelled(game) : game)), 11)).toBe(true);
   });
 
   it("does not finalize a week with no games", async () => {

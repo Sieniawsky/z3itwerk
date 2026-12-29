@@ -33,11 +33,14 @@ function tucLeague(scored: number, edit: (game: SyncedGame) => SyncedGame = (gam
           awayTeamId: 10701 + index * 2,
           label: null,
           result: week <= scored ? { homeScore: 15, awayScore: 12, isDefault: false, homeRatingPoints: 9 } : null,
+          cancelled: false,
         }),
       ),
     ),
   };
 }
+
+const cancel = (game: SyncedGame): SyncedGame => ({ ...game, result: null, cancelled: true });
 
 let leagueId = "";
 
@@ -106,6 +109,16 @@ describe("watching for a finalized week", () => {
 
     expect(fetched).toBe(1);
     expect(await pipelineStatus(databaseUrl, leagueId)).toMatchObject({ week: 1, status: "finalized", reason: null });
+    expect(emails).toEqual([]);
+  });
+
+  it("finalizes a week whose unscored games are cancelled, even when the whole night is", async () => {
+    await check("2026-11-24T06:00:00-05:00", tucLeague(1, (game) => (game.tucId === 55103 ? cancel(game) : game)));
+    expect(await pipelineStatus(databaseUrl, leagueId)).toMatchObject({ week: 1, status: "finalized" });
+
+    const lostNight = tucLeague(1, (game) => (game.tucId === 55103 || game.week === 2 ? cancel(game) : game));
+    await check("2026-12-01T06:00:00-05:00", lostNight);
+    expect(await pipelineStatus(databaseUrl, leagueId)).toMatchObject({ week: 2, status: "finalized" });
     expect(emails).toEqual([]);
   });
 
@@ -191,6 +204,20 @@ describe("issues", () => {
     expect(emails).toHaveLength(1);
     expect(emails[0]!.text).toContain("A score changed in an earlier week: Team 9 v Team 10 in week 1");
     expect(await pipelineStatus(databaseUrl, leagueId)).toMatchObject({ week: 2, status: "stopped" });
+  });
+
+  it("treats a game in an earlier week changing to or from cancelled as a correction", async () => {
+    await check("2026-11-24T06:00:00-05:00", tucLeague(1, (game) => (game.tucId === 55104 ? cancel(game) : game)));
+    await check("2026-12-01T06:00:00-05:00", tucLeague(2));
+
+    expect(emails).toHaveLength(1);
+    expect(emails[0]!.text).toContain("A score changed in an earlier week: Team 9 v Team 10 in week 1");
+
+    expect(await rerunPipeline(databaseUrl, leagueId)).toBe(true);
+    await check("2026-12-01T09:00:00-05:00", tucLeague(2, (game) => (game.tucId === 55105 ? cancel(game) : game)));
+
+    expect(emails).toHaveLength(2);
+    expect(emails[1]!.text).toContain("A score changed in an earlier week: Team 11 v Team 12 in week 1");
   });
 
   it("still sees a corrected score that a manual sync captured between checks", async () => {

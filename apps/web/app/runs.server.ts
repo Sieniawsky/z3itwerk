@@ -110,7 +110,7 @@ export async function bracketPopulated(databaseUrl: string, league: League, snap
 /**
  * Records a running Run for the Target week, with its problem built only from the given Sync snapshot:
  * never from stored Schedules (ADR-0002). Every game in TUC before the Target week counts as history,
- * played or not.
+ * played or not, except a Cancelled game.
  */
 export async function createRun(
   databaseUrl: string,
@@ -147,8 +147,10 @@ export async function buildProblem(
     homeTeamId: string;
     awayTeamId: string;
     label: string | null;
+    cancelled: boolean;
   }>(
-    `SELECT week, timeslot, field, home_team_id::text AS "homeTeamId", away_team_id::text AS "awayTeamId", label
+    `SELECT week, timeslot, field, home_team_id::text AS "homeTeamId", away_team_id::text AS "awayTeamId", label,
+       cancelled
      FROM snapshot_games WHERE snapshot_id = $1 ORDER BY week, timeslot, field`,
     [snapshotId],
   );
@@ -171,8 +173,9 @@ export async function buildProblem(
     teams: teams.map((team) => ({ name: team.name, rating: team.rating })),
     fields,
     timeslots: league.timeslots,
+    // A Cancelled game is not history; the Target week's own games, cancelled or not, keep their Slots.
     history: games
-      .filter((game) => game.week < settings.targetWeek)
+      .filter((game) => game.week < settings.targetWeek && !game.cancelled)
       .map((game) => ({
         week: game.week,
         field: game.field,
@@ -342,6 +345,8 @@ export type TucWeek = {
   matchedRunId: string | null;
   /** Whether the week differs from every stored Schedule; false when none is stored yet. */
   diverged: boolean;
+  /** TUC's Cancelled games in the week, which it still scores in their Slots. */
+  cancelled: Game[];
   /** The engine's score of TUC's games; null, with the reason, when it could not score them. */
   result: ScoreResult | null;
   scoreError: string | null;
@@ -360,16 +365,18 @@ export async function tucWeek(
   const snapshot = await latestSnapshot(databaseUrl, league.id);
   if (!snapshot) return null;
   const pool = poolFor(databaseUrl);
-  const { rows: games } = await pool.query<Game>(
+  const { rows } = await pool.query<Game & { cancelled: boolean }>(
     `SELECT g.field, g.timeslot, json_build_array(coalesce(h.name, g.home_team_id::text),
-       coalesce(a.name, g.away_team_id::text)) AS teams
+       coalesce(a.name, g.away_team_id::text)) AS teams, g.cancelled
      FROM snapshot_games g
      LEFT JOIN snapshot_teams h ON h.snapshot_id = g.snapshot_id AND h.tuc_team_id = g.home_team_id
      LEFT JOIN snapshot_teams a ON a.snapshot_id = g.snapshot_id AND a.tuc_team_id = g.away_team_id
      WHERE g.snapshot_id = $1 AND g.week = $2 ORDER BY g.timeslot, g.field`,
     [snapshot.id, week],
   );
-  if (!games.length) return null;
+  if (!rows.length) return null;
+  const games: Game[] = rows.map(({ field, timeslot, teams }) => ({ field, timeslot, teams }));
+  const cancelled = games.filter((_, index) => rows[index]!.cancelled);
   const { rows: schedules } = await pool.query<{ id: string; games: Game[] }>(
     `SELECT id::text, result->'games' AS games FROM runs
      WHERE league_id = $1 AND target_week = $2 AND result ? 'games' ORDER BY runs.id`,
@@ -406,5 +413,5 @@ export async function tucWeek(
       scoreError = (error as Error).message;
     }
   }
-  return { week, matchedRunId, diverged: schedules.length > 0 && !matchedRunId, result, scoreError };
+  return { week, matchedRunId, diverged: schedules.length > 0 && !matchedRunId, cancelled, result, scoreError };
 }

@@ -453,6 +453,12 @@ export default function ReviewPage() {
               <>No schedule for week {tucWeek.week} is stored yet to compare with TUC's.</>
             )}
           </Text>
+          {tucWeek.cancelled.length ? (
+            <Text as="p" mb="3">
+              Cancelled in TUC:{" "}
+              {tucWeek.cancelled.map((game) => `${game.teams.join(" v ")} (${game.timeslot}, ${game.field})`).join(", ")}.
+            </Text>
+          ) : null}
           {tucWeek.result ? (
             <>
               <Explanation diagnostics={tucWeek.result.diagnostics} />
