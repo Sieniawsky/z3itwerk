@@ -254,6 +254,24 @@ export default function ReviewPage() {
         </Panel>
       ) : null}
 
+      {result && "swaps" in result && result.swaps ? (
+        <Panel title="Swaps" className="panel-spaced">
+          {result.swaps.length ? (
+            <ol aria-label="Swaps">
+              {result.swaps.map((swap, index) => {
+                const [a, b] = swap.games.map((game) => `${game.teams[0]} vs ${game.teams[1]} (${game.timeslot}, ${game.field})`);
+                return <li key={index}>{`Swap ${a} with ${b}`}</li>;
+              })}
+            </ol>
+          ) : (
+            <Text as="p">No swaps needed.</Text>
+          )}
+          <Text as="p" mt="3">
+            {`Schedule score ${(result.scoreChange ?? 0) >= 0 ? "+" : ""}${result.scoreChange ?? 0} against TUC's week.`}
+          </Text>
+        </Panel>
+      ) : null}
+
       {games && editable(run) && !league.past && !backtestId ? (
         <Panel title="Edit" className="panel-spaced">
           <Text as="p" size="2" color="gray" mb="3">

@@ -420,6 +420,29 @@ class SimulateResult(BaseModel):
     ]
 
 
+class FixedMatchup(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    field: Annotated[str, Field(min_length=1)]
+    timeslot: Annotated[str, Field(min_length=1)]
+    teams: Annotated[list[Team1], Field(max_length=2, min_length=2)]
+    placement: Annotated[
+        int | None,
+        Field(
+            description='The place a Placement game decides, from its TUC label (1 for 1st); absent for other games.',
+            ge=1,
+        ),
+    ] = None
+
+
+class Swap(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    games: Annotated[list[Game], Field(max_length=2, min_length=2)]
+
+
 class SolveProblem(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -470,7 +493,13 @@ class SolveProblem(BaseModel):
     playoffPins: Annotated[
         list[PlayoffPin] | None,
         Field(
-            description="The League's Playoff pins, which apply only when the Target week is the final Playoff week."
+            description="The League's Playoff pins: each fixes the Fixed matchup with its placement to one Slot."
+        ),
+    ] = None
+    fixedMatchups: Annotated[
+        list[FixedMatchup] | None,
+        Field(
+            description="Present for a Playoff run only: the Playoff week's games as TUC has them. Their Matchups are fixed and the Rating window does not apply."
         ),
     ] = None
     settings: SolveSettings
@@ -485,6 +514,16 @@ class ScheduleResult(BaseModel):
     objective: Objective
     score: ScheduleScore
     diagnostics: Diagnostics
+    swaps: Annotated[
+        list[Swap] | None,
+        Field(
+            description="A Playoff run's Swaps, in order, that turn TUC's week into this schedule. Empty when no swap improves the Schedule score."
+        ),
+    ] = None
+    scoreChange: Annotated[
+        float | None,
+        Field(description="A Playoff run's Schedule score minus that of TUC's week."),
+    ] = None
 
 
 class SolveResult(RootModel[ScheduleResult | InfeasibilityReport]):

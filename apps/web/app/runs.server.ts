@@ -79,12 +79,8 @@ export function parseRunForm(form: FormData, league: League, defaultTargetWeek: 
     return /^\d+$/.test(value) && Number(value) > 0 ? Number(value) : null;
   };
   const targetWeek = whole("targetWeek", defaultTargetWeek);
-  const regularWeeks = league.seasonLength - playoffWeeks;
   if (targetWeek === null || targetWeek > league.seasonLength) {
     return { error: `The target week must be a week of the season, 1 to ${league.seasonLength}.` };
-  }
-  if (targetWeek > regularWeeks) {
-    return { error: `Week ${targetWeek} is a playoff week, which Generate does not schedule.` };
   }
   const ratingWindow = whole("ratingWindow", league.ratingWindow);
   if (ratingWindow === null) return { error: "The rating window must be a whole number of rating points." };
@@ -95,6 +91,18 @@ export function parseRunForm(form: FormData, league: League, defaultTargetWeek: 
   const weights = readWeights(form, league.weights);
   if ("error" in weights) return weights;
   return { targetWeek, ratingWindow, timeLimitSeconds, singleThread: form.get("singleThread") !== null, weights };
+}
+
+/**
+ * Whether TUC has every Game of the Week with both teams known; the Sync skips the rest. A Playoff run needs its
+ * Playoff week's bracket populated.
+ */
+export async function bracketPopulated(databaseUrl: string, league: League, snapshotId: string, week: number): Promise<boolean> {
+  const { rows } = await poolFor(databaseUrl).query<{ count: number }>(
+    "SELECT count(*)::int AS count FROM snapshot_games WHERE snapshot_id = $1 AND week = $2",
+    [snapshotId, week],
+  );
+  return rows[0]!.count === league.teamCount / 2;
 }
 
 /**
@@ -135,8 +143,9 @@ export async function buildProblem(
     field: string;
     homeTeamId: string;
     awayTeamId: string;
+    label: string | null;
   }>(
-    `SELECT week, timeslot, field, home_team_id::text AS "homeTeamId", away_team_id::text AS "awayTeamId"
+    `SELECT week, timeslot, field, home_team_id::text AS "homeTeamId", away_team_id::text AS "awayTeamId", label
      FROM snapshot_games WHERE snapshot_id = $1 ORDER BY week, timeslot, field`,
     [snapshotId],
   );
@@ -148,6 +157,12 @@ export async function buildProblem(
       ? seen
       : Array.from({ length: league.fieldCount }, (_, index) => `Field ${index + 1}`);
   const constraints = await constraintsFor(databaseUrl, league.id, settings.targetWeek);
+  const regularSeasonWeeks = league.seasonLength - playoffWeeks;
+  const playoff = settings.targetWeek > regularSeasonWeeks;
+  const teamsOf = (game: (typeof games)[number]): [string, string] => [
+    names.get(game.homeTeamId) ?? game.homeTeamId,
+    names.get(game.awayTeamId) ?? game.awayTeamId,
+  ];
   return parseSolveProblem({
     schemaVersion: "3",
     teams: teams.map((team) => ({ name: team.name, rating: team.rating })),
@@ -159,12 +174,25 @@ export async function buildProblem(
         week: game.week,
         field: game.field,
         timeslot: game.timeslot,
-        teams: [names.get(game.homeTeamId) ?? game.homeTeamId, names.get(game.awayTeamId) ?? game.awayTeamId],
+        teams: teamsOf(game),
       })),
     targetWeek: settings.targetWeek,
-    regularSeasonWeeks: league.seasonLength - playoffWeeks,
+    regularSeasonWeeks,
     ratingWindow: settings.ratingWindow,
-    constraints,
+    // TUC fixes a Playoff week's Matchups, so Manual constraints on matchups have nothing to act on.
+    constraints: playoff
+      ? constraints.filter((rule) => !["forbiddenMatchup", "lockedMatchup", "rematchBan"].includes(rule.type))
+      : constraints,
+    ...(playoff && {
+      fixedMatchups: games
+        .filter((game) => game.week === settings.targetWeek)
+        .map((game) => {
+          // A Placement game's label is its place, e.g. "9th".
+          const placement = /^(\d+)(st|nd|rd|th)$/.exec(game.label ?? "")?.[1];
+          return { field: game.field, timeslot: game.timeslot, teams: teamsOf(game), ...(placement && { placement: Number(placement) }) };
+        }),
+      playoffPins: league.playoffPins,
+    }),
     weights: settings.weights,
     settings: { timeLimitSeconds: settings.timeLimitSeconds, seed, singleThread: settings.singleThread },
   });

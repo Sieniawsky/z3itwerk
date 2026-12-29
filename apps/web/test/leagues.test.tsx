@@ -951,17 +951,88 @@ describe("generating a schedule", () => {
     });
   });
 
-  it("refuses a league that has not been synced, a playoff week and an over-long timeout", async () => {
+  it("refuses a league that has not been synced, a week after the season and an over-long timeout", async () => {
     const leagueId = await newLeague();
     expect(refusal(await requestRun(leagueId)).data).toEqual({ error: "Sync the league before generating a schedule." });
     await syncWith(leagueId, tucLeague());
 
-    expect(refusal(await requestRun(leagueId, { targetWeek: "8" })).data).toEqual({
-      error: "Week 8 is a playoff week, which Generate does not schedule.",
+    expect(refusal(await requestRun(leagueId, { targetWeek: "11" })).data).toEqual({
+      error: "The target week must be a week of the season, 1 to 10.",
     });
     expect(refusal(await requestRun(leagueId, { timeLimitSeconds: "601" })).data).toEqual({
       error: "The timeout must be 1 to 600 seconds.",
     });
+  });
+});
+
+describe("playoff runs", () => {
+  /** A 4-week season: week 1 is the Regular season, and TUC's week 2 is a populated Playoff week of placement games. */
+  async function playoffLeague() {
+    const leagueId = await newLeague({ seasonLength: "4" });
+    const league = tucLeague();
+    await syncWith(leagueId, {
+      ...league,
+      games: league.games.map((game, index) => (game.week === 2 ? { ...game, label: `${2 * (index - 15) + 1}${index === 15 ? "st" : index === 16 ? "rd" : "th"}` } : game)),
+    });
+    return leagueId;
+  }
+
+  it("keeps TUC's matchups, with each game's placement and the league's pins, and no matchup constraints", async () => {
+    const leagueId = await playoffLeague();
+    await saveConstraint(leagueId, { type: "rematchBan", weeks: "2", week: "1", restOfSeason: "on" });
+    await saveConstraint(leagueId, { type: "unavailable", teamA: "Team 3", timeslot: ["23:00"], week: "1", restOfSeason: "on" });
+
+    const runId = await startedRun(leagueId, { targetWeek: "2" });
+
+    const { problem } = (await runOf(leagueId, runId)).run;
+    expect(problem.fixedMatchups).toHaveLength(15);
+    expect(problem.fixedMatchups![0]).toEqual({ field: "LAM A", timeslot: "19:00", teams: ["Team 1", "Team 2"], placement: 1 });
+    expect(problem.fixedMatchups![2]!.placement).toBe(5);
+    expect(problem.playoffPins).toEqual([
+      { placement: 1, field: "LAM B", timeslot: "20:00" },
+      { placement: 9, field: "LAM B", timeslot: "21:00" },
+    ]);
+    // TUC fixes the Matchups, so only the slot constraint carries over.
+    expect(problem.constraints.map((constraint) => constraint.type)).toEqual(["unavailable"]);
+    expect(problem.history.every((game) => game.week === 1)).toBe(true);
+  });
+
+  it("reports bracket not populated instead of solving a playoff week TUC has no games for yet", async () => {
+    const leagueId = await playoffLeague();
+    const started: string[] = [];
+
+    expect(refusal(await requestRun(leagueId, { targetWeek: "3" }, started)).data).toEqual({
+      error: "Week 3: bracket not populated.",
+    });
+    expect(started).toEqual([]);
+  });
+
+  async function reviewedPlayoffRun(swaps: Array<[string, string]>, scoreChange: number) {
+    const leagueId = await playoffLeague();
+    const runId = await startedRun(leagueId, { targetWeek: "2" });
+    await executeRun(databaseUrl, runId, async (problem) => {
+      const result = pairInOrder(problem);
+      const game = (teams: string) => problem.fixedMatchups!.find((g) => g.teams.join(" vs ") === teams)!;
+      const strip = ({ field, timeslot, teams }: { field: string; timeslot: string; teams: string[] }) => ({ field, timeslot, teams: teams as [string, string] });
+      return { ...result, swaps: swaps.map(([a, b]) => ({ games: [strip(game(a)), strip(game(b))] as [ReturnType<typeof strip>, ReturnType<typeof strip>] })), scoreChange };
+    });
+    renderReview(await runOf(leagueId, runId), leagueId, runId);
+  }
+
+  it("shows the swaps from TUC's week and the score change on the Review page", async () => {
+    await reviewedPlayoffRun([["Team 1 vs Team 2", "Team 29 vs Team 30"]], 4.5);
+
+    const swaps = await screen.findByRole("list", { name: "Swaps" });
+    expect(within(swaps).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Swap Team 1 vs Team 2 (19:00, LAM A) with Team 29 vs Team 30 (23:00, LAM C)",
+    ]);
+    expect(screen.getByText("Schedule score +4.5 against TUC's week.")).toBeInTheDocument();
+  });
+
+  it("says no swaps needed when the run keeps TUC's week", async () => {
+    await reviewedPlayoffRun([], 0);
+
+    expect(await screen.findByText("No swaps needed.")).toBeInTheDocument();
   });
 });
 

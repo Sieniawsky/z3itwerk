@@ -69,6 +69,8 @@ def report(problem: dict, games: list[dict]) -> dict:
             most, least = max(tally, key=tally.get), min(tally, key=tally.get)
             explanation.append(f"{label} games are uneven: {most} has {tally[most]}, {least} has {tally[least]}.")
     explanation += [f"Soft constraint not met: {describe(c)}." for c in problem["constraints"] if not c["hard"] and not met_by(c, problem, games)]
+    if week > problem["regularSeasonWeeks"]:
+        explanation += eleven_pm_imbalance(names, season, timeslots[-1])
 
     return {
         "score": {"value": round(value, 1), "subScores": sub_scores},
@@ -114,7 +116,37 @@ def broken_rules(problem: dict, games: list[dict]) -> list[str]:
     # Playoff weeks keep TUC's Matchups, so the Rating window binds only the Regular season.
     if problem["targetWeek"] <= problem["regularSeasonWeeks"] and any(abs(rating[a] - rating[b]) > problem["ratingWindow"] for a, b in (game["teams"] for game in games)):
         broken.append(f"Rating window of {problem['ratingWindow']}")
+    if problem.get("fixedMatchups") is not None:
+        if {frozenset(g["teams"]) for g in games} != {frozenset(g["teams"]) for g in problem["fixedMatchups"]}:
+            broken.append("Fixed matchups")
+        at = {frozenset(g["teams"]): (g["field"], g["timeslot"]) for g in games}
+        broken += [text for text, pair, slot in pins(problem) if at.get(pair) != slot]
     return broken
+
+
+def pins(problem: dict) -> list[tuple[str, frozenset, tuple[str, str]]]:
+    """Each Playoff pin that names one of the Fixed matchups' placements: its rule, the matchup and its Slot."""
+    placed = {g["placement"]: frozenset(g["teams"]) for g in problem.get("fixedMatchups") or [] if g.get("placement")}
+    return [
+        (f"Playoff pin: {ordinal(pin['placement'])} place game on {pin['field']} at {pin['timeslot']}", placed[pin["placement"]], (pin["field"], pin["timeslot"]))
+        for pin in problem.get("playoffPins") or []
+        if pin["placement"] in placed
+    ]
+
+
+def ordinal(n: int) -> str:
+    return f"{n}{'th' if 11 <= n % 100 <= 13 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+
+def eleven_pm_imbalance(names: list[str], season: list[dict], eleven: str) -> list[str]:
+    """Names each team whose 11pm count leaves the cycle order: outside the floor or ceiling of the mean (ADR-0010)."""
+    tally = counts(names, season, "timeslot", [eleven])
+    total = sum(tally.values())
+    low, high = total // len(names), -(-total // len(names))
+    out = [f"{name} has {tally[name]}" for name in names if not low <= tally[name] <= high]
+    if not out:
+        return []
+    return [f"Out of 11pm balance: {', '.join(out)}; every team should have {low}{f' or {high}' if high > low else ''}."]
 
 
 def describe(constraint: dict) -> str:

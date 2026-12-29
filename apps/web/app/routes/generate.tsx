@@ -13,7 +13,7 @@ import {
   snapshotTeamNames,
 } from "../constraints.server";
 import { findLeague } from "../leagues.server";
-import { createRun, failRun, latestSnapshot, listRuns, parseRunForm, playoffWeeks } from "../runs.server";
+import { bracketPopulated, createRun, failRun, latestSnapshot, listRuns, parseRunForm, playoffWeeks } from "../runs.server";
 import { readAuthenticated } from "../session.server";
 import { Field, Panel } from "../shell";
 import { maxWeight, softGoals, weightHint } from "../soft-goals";
@@ -72,6 +72,12 @@ export async function action(args: Args, deps?: AppDeps) {
   }
   const settings = parseRunForm(form, league, snapshot.defaultTargetWeek);
   if ("error" in settings) return data(settings, { status: 400 });
+  if (
+    settings.targetWeek > league.seasonLength - playoffWeeks &&
+    !(await bracketPopulated(resolved.databaseUrl, league, snapshot.id, settings.targetWeek))
+  ) {
+    return data({ error: `Week ${settings.targetWeek}: bracket not populated.` }, { status: 400 });
+  }
   const runId = await createRun(resolved.databaseUrl, league, snapshot.id, settings);
   try {
     await resolved.startRun(runId);

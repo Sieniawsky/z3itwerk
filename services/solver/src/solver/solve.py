@@ -4,7 +4,7 @@ from itertools import combinations
 from ortools.sat.python import cp_model
 
 from solver.models import Game, InfeasibilityReport, ScheduleResult, SolveProblem
-from solver.score import describe, meetings, report
+from solver.score import broken_rules, check_names, describe, meetings, pins, report
 
 # Explaining a conflict runs after the time limit, so the Engine Lambda's timeout must cover both.
 MINIMIZE_SECONDS = 60
@@ -22,6 +22,9 @@ UNIT = {
     # per soft Manual constraint not met, at each week it applies to; large, so these hold unless the weight is lowered
     "manualConstraints": 2000,
 }
+# Per team-game outside 11pm balance in a Playoff week: the highest-priority Soft goal there (ADR-0010), above any
+# weighted goal, so it takes no weight of its own.
+PLAYOFF_ELEVEN_PM = 20_000
 
 
 def solver_for(settings: dict) -> cp_model.CpSolver:
@@ -62,18 +65,23 @@ class Plan:
             for t in timeslots:
                 model.add(sum(self.x[p, h, t] for p in pairs) == len(fields)).only_enforce_if(slots)
         # 11pm balance after every planned week: counts within one of each other means each is the floor or ceiling.
-        balance = rule("11pm balance")
-        for k in weeks:
+        # In a Playoff week it is a Soft goal instead (ADR-0010), and Playoff pins hold.
+        playoff = problem["fixedMatchups"] is not None
+        balance = rule("11pm balance") if not playoff else []
+        for k in weeks if not playoff else []:
             total = sum(counts) + 2 * len(fields) * (k + 1)
             low, high = total // len(teams), -(-total // len(teams))
             for i in range(len(teams)):
                 elevens = counts[i] + sum(self.games_of(i, h, timeslots[-1:]) for h in range(k + 1))
                 model.add_linear_constraint(elevens, low, high).only_enforce_if(balance)
 
+        index = {team["name"]: i for i, team in enumerate(teams)}
+        for text, pair, (_, timeslot) in pins(problem):
+            model.add(self.x[tuple(sorted(index[name] for name in pair)), 0, timeslot] == 1).only_enforce_if(rule(text))
+
         # A hard Manual constraint is a rule; a soft one holds only while its `kept` literal is true, which the
         # objective rewards (soft_goals). Rules come after 11pm balance, so reports list them in that order.
         self.kept: list[cp_model.IntVar] = []
-        index = {team["name"]: i for i, team in enumerate(teams)}
         last_met = meetings(problem["history"])
         for constraint in problem["constraints"]:
             hard = rule(describe(constraint)) if constraint["hard"] else None
@@ -133,20 +141,30 @@ def solve(payload: object) -> dict:
         unknown += [t for t in constraint.get("timeslots", []) + [constraint.get("timeslot")] if t is not None and t not in timeslots]
         if unknown or len(set(constraint.get("teams", []))) == 1:
             raise ValueError(f"The Manual constraint {describe(constraint)!r} names {', '.join(unknown) or 'one team twice'}.")
-    if week > problem["regularSeasonWeeks"]:
+    fixed = problem["fixedMatchups"]
+    if fixed is None and week > problem["regularSeasonWeeks"]:
         raise ValueError(f"Week {week} is after the {problem['regularSeasonWeeks']}-week Regular season.")
+    if fixed is not None:
+        if week <= problem["regularSeasonWeeks"]:
+            raise ValueError(f"Week {week} is in the Regular season, so its Matchups are not fixed.")
+        tuc = [{key: game[key] for key in ("field", "timeslot", "teams")} for game in fixed]
+        check_names(problem, tuc)
+        if sorted(n for game in fixed for n in game["teams"]) != sorted(names):
+            raise ValueError("The Fixed matchups must have every team play exactly once: bracket not populated.")
 
     counts = [history_count(history, name, timeslots[-1:]) for name in names]
     # Rolling horizon (ADR-0004): plan to the end of the 11pm cycle, but never past the Regular season (ADR-0010).
     weeks_left = problem["regularSeasonWeeks"] - week + 1
     horizon = 1
-    while (sum(counts) + 2 * len(fields) * horizon) % len(teams) and horizon < weeks_left:
+    while fixed is None and (sum(counts) + 2 * len(fields) * horizon) % len(teams) and horizon < weeks_left:
         horizon += 1
 
     pairs = list(combinations(range(len(teams)), 2))
+    if fixed is not None:
+        pairs = [tuple(sorted(names.index(name) for name in game["teams"])) for game in fixed]
     gap = {(i, j): abs(teams[i]["rating"] - teams[j]["rating"]) for i, j in pairs}
     # The Rating window is enforced by leaving out the pairs outside it, which keeps the model small and fast.
-    plan = Plan(cp_model.CpModel(), problem, counts, horizon, [p for p in pairs if gap[p] <= window], lambda _: [])
+    plan = Plan(cp_model.CpModel(), problem, counts, horizon, [p for p in pairs if fixed is not None or gap[p] <= window], lambda _: [])
     # First any valid plan, then optimize from it: on one worker the optimizing model alone can take 15s to find a
     # first schedule, while the Hard rules alone take about a second.
     settings = problem["settings"]
@@ -168,19 +186,59 @@ def solve(payload: object) -> dict:
             solver = solver_for({**settings, "timeLimitSeconds": SMALL_SOLVE_SECONDS})
             status = solver.solve(plan.model)
     if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-        playing = {t: [p for p in plan.pairs if solver.value(plan.x[p, 0, t])] for t in timeslots}
-        field_weight = problem["weights"]["fieldBalance"] * UNIT["fieldBalance"]
-        games, field_cost = assign_fields(playing, names, fields, history, field_weight, problem["settings"])
-        breakdown = {goal: int(solver.value(term)) for goal, term in terms.items()} | {"fieldBalance": field_cost}
+        games, breakdown = schedule(plan, solver, terms, problem)
+        extra = {}
+        if fixed is not None:
+            # No swaps needed when TUC's week keeps the pins and no swap improves the objective, which, unlike the
+            # Schedule score, sees 11pm balance.
+            for game in tuc:
+                pair = tuple(sorted(names.index(name) for name in game["teams"]))
+                plan.model.add(plan.x[pair, 0, game["timeslot"]] == 1)
+            solver = solver_for({**settings, "timeLimitSeconds": SMALL_SOLVE_SECONDS})
+            if not broken_rules(problem, tuc) and solver.solve(plan.model) in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+                kept = schedule(plan, solver, terms, problem, {frozenset(g["teams"]): g["field"] for g in tuc})
+                if sum(kept[1].values()) <= sum(breakdown.values()):
+                    games, breakdown = kept
+            before = report(problem, tuc)["score"]["value"]
+            extra = {"swaps": swaps_between(tuc, [game.model_dump() for game in games])}
+            extra["scoreChange"] = round(report(problem, [game.model_dump() for game in games])["score"]["value"] - before, 1)
         return ScheduleResult(
             schemaVersion="3",
             games=games,
             objective={"value": sum(breakdown.values()), "terms": breakdown},
             **report(problem, [game.model_dump() for game in games]),
-        ).model_dump()
+            **extra,
+        ).model_dump(exclude_none=True)
     if status != cp_model.INFEASIBLE:
         raise TimeoutError(f"No schedule found within {problem['settings']['timeLimitSeconds']} seconds.")
     return InfeasibilityReport(schemaVersion="3", rules=conflicting_rules(problem, counts, horizon, pairs, gap)).model_dump()
+
+
+def schedule(plan: Plan, solver: cp_model.CpSolver, terms: dict, problem: dict, on_field: dict | None = None):
+    """The solved Target week's games on fields, and each Soft goal's cost. `on_field` fixes matchups to fields."""
+    names = [team["name"] for team in problem["teams"]]
+    playing = {t: [p for p in plan.pairs if solver.value(plan.x[p, 0, t])] for t in problem["timeslots"]}
+    on_field = (on_field or {}) | {pair: field for _, pair, (field, _) in pins(problem)}
+    field_weight = problem["weights"]["fieldBalance"] * UNIT["fieldBalance"]
+    games, field_cost = assign_fields(playing, names, problem["fields"], problem["history"], field_weight, problem["settings"], on_field)
+    return games, {goal: int(solver.value(term)) for goal, term in terms.items()} | {"fieldBalance": field_cost}
+
+
+def swaps_between(tuc: list[dict], games: list[dict]) -> list[dict]:
+    """The fewest Swaps, in order, that turn TUC's week into the given games with the same Matchups."""
+    teams = {frozenset(g["teams"]): g["teams"] for g in tuc}
+    current = {frozenset(g["teams"]): (g["field"], g["timeslot"]) for g in tuc}
+    holder = {slot: pair for pair, slot in current.items()}
+    swaps = []
+    for game in games:
+        pair, want = frozenset(game["teams"]), (game["field"], game["timeslot"])
+        if current[pair] == want:
+            continue
+        other = holder[want]
+        swaps.append({"games": [{"field": f, "timeslot": t, "teams": teams[p]} for p, (f, t) in ((pair, current[pair]), (other, want))]})
+        current[pair], current[other] = want, current[pair]
+        holder[want], holder[current[other]] = pair, other
+    return swaps
 
 
 def history_count(history: list[dict], name: str, at_timeslots) -> int:
@@ -214,11 +272,26 @@ def soft_goals(plan: Plan, problem: dict, gap: dict) -> dict:
 
     if cost["lateBalance"]:
         terms["lateBalance"] = cost["lateBalance"] * balance(late)
+    playoff = problem["fixedMatchups"] is not None
+    if playoff:
+        # 11pm balance counts under late balance, since 11pm is a late slot, but at a fixed cost (ADR-0010).
+        so_far = [history_count(history, name, timeslots[-1:]) for name in names]
+        total = sum(so_far) + 2 * len(problem["fields"])
+        low, high = total // len(teams), -(-total // len(teams))
+        outside = []
+        for i in range(len(teams)):
+            elevens = so_far[i] + plan.games_of(i, 0, timeslots[-1:])
+            excess = model.new_int_var(0, most_games, "")
+            model.add(excess >= elevens - high)
+            model.add(excess >= low - elevens)
+            outside.append(excess)
+        terms["lateBalance"] += PLAYOFF_ELEVEN_PM * sum(outside)
     if cost["timeslotBalance"]:
         terms["timeslotBalance"] = cost["timeslotBalance"] * sum(balance([t]) for t in middle)
-    if cost["ratingDifference"]:
+    # Rating closeness and Rematches are fixed by a Playoff week's Matchups, so they have no effect.
+    if cost["ratingDifference"] and not playoff:
         terms["ratingDifference"] = cost["ratingDifference"] * sum(gap[p] * var for (p, _, _), var in plan.x.items())
-    if cost["rematches"]:
+    if cost["rematches"] and not playoff:
         index = {name: i for i, name in enumerate(names)}
         last_met: dict[tuple[int, int], int] = {}
         for game in history:
@@ -258,10 +331,11 @@ def conflicting_rules(problem: dict, counts: list[int], horizon: int, pairs: lis
         return [rules[-1][1]]
 
     plan = Plan(model, problem, counts, horizon, pairs, rule)
-    window = rule(f"Rating window of {problem['ratingWindow']}")
-    for (p, _, _), var in plan.x.items():
-        if gap[p] > problem["ratingWindow"]:
-            model.add_implication(window[0], var.Not())
+    if problem["fixedMatchups"] is None:
+        window = rule(f"Rating window of {problem['ratingWindow']}")
+        for (p, _, _), var in plan.x.items():
+            if gap[p] > problem["ratingWindow"]:
+                model.add_implication(window[0], var.Not())
     model.add_assumptions([literal for _, literal in rules])
     settings = problem["settings"]
     deadline = time.monotonic() + min(settings["timeLimitSeconds"], MINIMIZE_SECONDS)
@@ -288,16 +362,21 @@ def conflicting_rules(problem: dict, counts: list[int], horizon: int, pairs: lis
     return [text for text, _ in conflict]
 
 
-def assign_fields(playing: dict, names: list[str], fields: list[str], history: list[dict], cost: int, settings: dict):
-    """Puts each timeslot's games on fields. Fields affect no other goal, so this can follow the main solve."""
+def assign_fields(
+    playing: dict, names: list[str], fields: list[str], history: list[dict], cost: int, settings: dict, on_field: dict
+):
+    """Puts each timeslot's games on fields, with `on_field`'s matchups on theirs. Fields affect no other goal, so this
+    can follow the main solve."""
     games = [(t, p) for t, at_t in playing.items() for p in at_t]
-    if not cost:
+    if not cost and not on_field:
         zipped = [(f, t, p) for t in playing for f, p in zip(fields, playing[t])]
         return [Game(field=f, timeslot=t, teams=[names[i], names[j]]) for f, t, (i, j) in zipped], 0
     model = cp_model.CpModel()
     on = {(g, f): model.new_bool_var("") for g in range(len(games)) for f in fields}
-    for g in range(len(games)):
+    for g, (_, (i, j)) in enumerate(games):
         model.add_exactly_one(on[g, f] for f in fields)
+        if frozenset((names[i], names[j])) in on_field:
+            model.add(on[g, on_field[frozenset((names[i], names[j]))]] == 1)
     for t in playing:
         for f in fields:
             model.add_exactly_one(on[g, f] for g, (at, _) in enumerate(games) if at == t)
@@ -313,7 +392,7 @@ def assign_fields(playing: dict, names: list[str], fields: list[str], history: l
     model.minimize(cost * sum(spreads))
     solver = solver_for({**settings, "timeLimitSeconds": SMALL_SOLVE_SECONDS})
     if solver.solve(model) not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-        raise TimeoutError("No field assignment found within the time limit.")
+        raise TimeoutError("No field assignment found within the time limit, or two pinned games share a field.")
     order = list(playing)
     assigned = sorted(
         ((t, f, p) for g, (t, p) in enumerate(games) for f in fields if solver.value(on[g, f])),
